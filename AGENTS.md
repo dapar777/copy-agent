@@ -7,6 +7,11 @@
 - Kód, který sahá na `vscode` API, nelze testovat Vitestem; logiku drž v `src/protocol`, `src/tools`
   a `src/engine/TurnEngine.ts` bez importu `vscode`.
 - Komentáře a UI texty česky, texty pro model (prompt.ts, skills/) anglicky.
+- Výstup úspěšného `<run>` jde modelu jen jako posledních 3 000 znaků (`compactOkOutput`). Skript
+  skillu, jehož výstup jsou data pro model, je proto zapisuje do souboru v `.copy-agent/` a skill si
+  ho čte přes `<read … lines="A-B">` ve stejné odpovědi (viz `skills/review-plan`).
+- `skills/review-plan` (skript i pravidla) je kopie ze `dapar777/vscode-review` (`skill/review-plan`);
+  mění se tam i tady, SKILL.md se liší jen kroky pro protokol Copy Agenta.
 - Neměň `package.json` `contributes` bez doplnění odpovídajícího `registerCommand` v `src/extension.ts`.
 - Instrukce pro agenta v Copilotu se generují: po změně `src/protocol/prompt.ts` nebo `schema.ts`
   spusť `npm run build && node dist/gen-instructions.js --write` (limit 8 000 znaků, hlídá test).

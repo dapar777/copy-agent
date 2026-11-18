@@ -16,9 +16,14 @@ Options:
   --changelist NAME  svn: only files of this changelist
   --encoding NAME    encoding of files that are not valid UTF-8 (default cp1250)
   --context N        diff: context lines around changes (default 3)
-  --max-lines N      diff: print at most N changed lines per file (default 400)
+  --max-lines N      diff: print at most N changed lines per file (default 400, 0 = no limit)
+  --path PATH        diff: only this file or directory (as printed in the listing), repeatable
+  --out FILE         diff: write the listing to FILE and print only a short summary; for tools that
+                     shorten long command output, read the file instead
   --file PATH        check: file to validate (default <main>/.review/agent.json); a file from elsewhere
                      is installed to <main>/.review/agent.json when it passes, and then removed
+  --partial          check: the user narrowed the scope, so changes without a piece are only warnings
+  --review           check: the user asked for a full review, so "review" and "nalezy" are required
   --no-write         check: only validate, write nothing
 
 Works with Git and SVN working copies, several of them in one workspace. Unversioned folders are
@@ -35,9 +40,13 @@ import re
 import subprocess
 import sys
 import unicodedata
+import urllib.parse
 import zipfile
 
 RISKS = {"nizke", "stredni", "vysoke"}
+SEVERITIES = ["vysoka", "stredni", "nizka"]
+SEVERITY_CS = {"vysoka": "vysoká", "stredni": "střední", "nizka": "nízká"}
+RISK_CS = {"nizke": "nízké", "stredni": "střední", "vysoke": "vysoké"}
 HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
@@ -279,7 +288,13 @@ class Svn:
         return out if code == 0 else None
 
     def diff(self, c, context):
-        code, out, _ = self.svn("diff", "--internal-diff", "-x", "-U%d" % context, c["path"])
+        # Plain `svn diff` (what the extension runs) has 3 lines of context. Another size needs
+        # `-x -U<N>`, which Subversion older than 1.9 rejects; then the default is good enough.
+        if context != 3:
+            code, out, _ = self.svn("diff", "--internal-diff", "-x", "-U%d" % context, c["path"])
+            if code == 0 and out:
+                return out
+        code, out, _ = self.svn("diff", "--internal-diff", c["path"])
         return out if code == 0 and out else None
 
 
@@ -358,6 +373,27 @@ def whole_file(lines, t):
             e.update(before=0, after=1)
         es.append(e)
     return es, [[(t, e["o"], e["n"], e["s"]) for e in es]]
+
+
+def own_diff(old_lines, new_lines, context):
+    """Entries and hunks computed from the content, for a file whose VCS diff is missing or does not fit."""
+    import difflib
+    entries, hunks, block = [], [], 0
+    for group in difflib.SequenceMatcher(None, old_lines, new_lines, autojunk=False).get_grouped_opcodes(max(context, 0)):
+        hunk = []
+        for tag, i1, i2, j1, j2 in group:
+            if tag == "equal":
+                hunk.extend((" ", i1 + k + 1, j1 + k + 1, new_lines[j1 + k]) for k in range(i2 - i1))
+                continue
+            block += 1
+            for k in range(i1, i2):
+                entries.append({"t": "-", "s": old_lines[k], "o": k + 1, "n": None, "block": block, "before": j1, "after": j1 + 1})
+                hunk.append(("-", k + 1, None, old_lines[k]))
+            for k in range(j1, j2):
+                entries.append({"t": "+", "s": new_lines[k], "o": None, "n": k + 1, "block": block})
+                hunk.append(("+", None, k + 1, new_lines[k]))
+        hunks.append(hunk)
+    return entries, hunks
 
 
 def in_range(v, r):
@@ -545,55 +581,314 @@ def collect(args):
                 elif not new_lines:
                     f["entries"], f["hunks"] = whole_file(old_lines, "-")
                 else:
-                    f["error"] = "the VCS diff does not match the file content; the extension computes its own diff, fingerprints will not be filled"
+                    # The extension falls back to its own diff as well. The two may split a change
+                    # differently, so pieces still map by line numbers but get no fingerprint.
+                    f["entries"], f["hunks"] = own_diff(old_lines, new_lines, args.context)
+                    f["approx"] = True
             files.append(f)
     return main, roots, files
 
 
-def cmd_diff(args):
-    main, roots, files = collect(args)
-    print("# Changes for review. Main directory: %s" % slash(main))
-    print("# Working copies: %s" % (", ".join("%s (%s)" % (r["name"], r["vcs"]) for r in roots) or "none found"))
-    print("# Lines: '+N' = added, N is the NEW line number; '-N' = removed, N is the OLD line number; ' O/N' = context.")
+def in_paths(f, paths):
+    return not paths or any(f["path"] == p or f["path"].startswith(p + "/") for p in paths)
+
+
+def listing(main, roots, files, args):
+    """The numbered listing of every change, as lines of text."""
+    plus = lambda f: sum(1 for e in f["entries"] if e["t"] == "+")
+    minus = lambda f: sum(1 for e in f["entries"] if e["t"] == "-")
+    out = ["# Changes for review. Main directory: %s" % slash(main),
+           "# Working copies: %s" % (", ".join("%s (%s)" % (r["name"], r["vcs"]) for r in roots) or "none found")]
+    if args.path:
+        out.append("# Only: %s" % ", ".join(args.path))
     if not files:
-        print("\nNo changes.")
-        return 0
+        return out + ["", "No changes."]
+    out += ["# %d files, +%d -%d changed lines. Every changed line has to end up in a piece." % (len(files), sum(map(plus, files)), sum(map(minus, files))),
+            "# A changed line starts with '+N' (added, N = its NEW line number in the file) or '-N' (removed, N = its OLD",
+            "# line number); ' O/N' is unchanged context. Any other numbering is added by the tool that shows you this text.",
+            "# Files:"]
     for f in files:
-        plus = sum(1 for e in f["entries"] if e["t"] == "+")
-        minus = len(f["entries"]) - plus
-        print("\n=== %s [%s, %s%s] +%d -%d" % (f["path"], f["status"], f["vcs"], ", from " + f["orig"] if f.get("orig") else "", plus, minus))
-        if f.get("error"):
-            print("!! " + f["error"])
+        blocks = len({e["block"] for e in f["entries"]})
+        what = "binary" if f["kind"] == "binary" else "workbook" if f["kind"] == "xlsx" else "+%d -%d in %d %s" % (plus(f), minus(f), blocks, "block" if blocks == 1 else "blocks")
+        out.append("#   %s [%s] %s" % (f["path"], f["status"], what))
+    for f in files:
+        out.append("")
+        out.append("=== %s [%s, %s%s] +%d -%d" % (f["path"], f["status"], f["vcs"], ", from " + f["orig"] if f.get("orig") else "", plus(f), minus(f)))
         if f["kind"] == "binary":
-            print("(binary or too large: do not create a piece for it, the extension shows it on its own)")
+            out.append("(binary or too large: do not create a piece for it, the extension shows it on its own)")
             continue
         if f["kind"] == "xlsx":
             for name, state, cells in f["sheets"] or []:
-                print('sheet "%s": %s%s' % (name, state, " (%d cells)" % len(cells) if cells else ""))
+                out.append('sheet "%s": %s%s' % (name, state, " (%d cells)" % len(cells) if cells else ""))
                 for ref, a, b in cells[:40]:
-                    print("  %s: %s -> %s" % (ref, a or "(empty)", b or "(empty)"))
+                    out.append("  %s: %s -> %s" % (ref, a or "(empty)", b or "(empty)"))
                 if len(cells) > 40:
-                    print("  ... %d more cells" % (len(cells) - 40))
+                    out.append("  ... %d more cells" % (len(cells) - 40))
             if not f["sheets"]:
-                print("(no cell values or formulas changed; formatting only)")
+                out.append("(no cell values or formulas changed; formatting only)")
             continue
-        shown = 0
+        if f.get("approx"):
+            out.append("(%s gave no usable diff of this file; the changes below are computed from its content)" % f["vcs"])
+        shown, total = 0, len(f["entries"])
+        full = lambda: bool(args.max_lines) and shown >= args.max_lines and shown < total
         for hunk in f["hunks"]:
-            if shown >= args.max_lines:
-                print("... more changes not shown (limit --max-lines %d); read the file for the rest" % args.max_lines)
+            if full():
                 break
-            print("@@")
-            for t, o, n, s in hunk:
+            out.append("@@")
+            for t, o, n, text in hunk:
+                if full():
+                    break
                 if t == " ":
-                    print(" %5d/%-5d %s" % (o, n, s))
+                    out.append(" %5d/%-5d %s" % (o, n, text))
                 else:
-                    print("%s%-11d %s" % (t, n if t == "+" else o, s))
+                    out.append("%s%-11d %s" % (t, n if t == "+" else o, text))
                     shown += 1
+        if full():
+            out.append("... %d more changed lines of this file are not shown (--max-lines %d); print them with: diff --path %s --max-lines 0%s"
+                       % (total - shown, args.max_lines, f["path"], ", or read the file, its line numbers are the same" if f["status"] == "added" else ""))
+    return out
+
+
+def cmd_diff(args):
+    main, roots, files = collect(args)
+    args.path = [slash(p).strip("/") for p in args.path or []]
+    target = os.path.abspath(args.out) if args.out else None
+    # the listing file itself is not a change to review
+    files = [f for f in files if in_paths(f, args.path) and not (target and os.path.normcase(os.path.join(main, f["path"])) == os.path.normcase(target))]
+    lines = listing(main, roots, files, args)
+    if not target:
+        print("\n".join(lines))
+        return 0
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    with open(target, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("\n".join(lines) + "\n")
+    print("Listing of %d changed files written to %s: %d lines, %d characters." % (len(files), slash(args.out), len(lines), sum(len(l) + 1 for l in lines)))
+    print("Read ALL %d lines of it before you write any piece (in line ranges when your tool limits the size)." % len(lines))
     return 0
 
 
+def plain(v):
+    return "".join(ch for ch in unicodedata.normalize("NFD", str(v or "").strip().lower()) if not unicodedata.combining(ch))
+
+
+def severity(v):
+    s = plain(v)
+    if s.startswith("vys") or s in ("high", "critical", "kriticka", "blocker"):
+        return "vysoka"
+    if s.startswith("str") or s in ("medium", "moderate"):
+        return "stredni"
+    if s.startswith("niz") or s in ("low", "minor", "info"):
+        return "nizka"
+    return None
+
+
+def piece_at(lines_of, ids, line):
+    """The leaf piece (one of ids) a line number points into: its added line, else its span of lines."""
+    for pid in ids:
+        if any(e["t"] == "+" and e["n"] == line for e in lines_of.get(pid, [])):
+            return pid
+    for pid in ids:
+        new = [e["n"] for e in lines_of.get(pid, []) if e["n"] is not None]
+        old = [e["o"] for e in lines_of.get(pid, []) if e["o"] is not None]
+        span = new or old
+        if span and min(span) <= line <= max(span):
+            return pid
+    return None
+
+
+def check_findings(data, args, files, by_path, pieces, parents, lines_of, file_of, main, roots, errors, warnings):
+    """Validates "review" and "nalezy" (the findings of a full review) and normalizes them in place."""
+    review, findings = data.get("review"), data.get("nalezy")
+    if args.review:
+        if not isinstance(review, dict) or not str(review.get("zaver", "")).strip():
+            errors.append('--review: "review": {"zaver": "<the verdict in one to three sentences>"} is missing')
+        if not isinstance(findings, list):
+            errors.append('--review: "nalezy" is missing; it is [] when you found no problem')
+    if findings is None:
+        return
+    if not isinstance(findings, list):
+        errors.append('"nalezy" must be a list')
+        return
+    leaves = [p["id"] for p in pieces if p.get("id") and p["id"] not in parents]
+    used = {str(n.get("id")).strip() for n in findings if isinstance(n, dict) and n.get("id")}
+    seen, auto = set(), 0
+    for n in findings:
+        if not isinstance(n, dict):
+            errors.append("nalezy: every finding is an object")
+            continue
+        nid = re.sub(r"\s+", "-", str(n.get("id") or "").strip())
+        while not nid:
+            auto += 1
+            nid = "N%d" % auto if "N%d" % auto not in used else ""
+        if nid in seen:
+            errors.append("finding %s: duplicate id" % nid)
+        seen.add(nid)
+        n["id"] = nid
+        level = severity(n.get("zavaznost"))
+        if not level:
+            errors.append("finding %s: zavaznost must be vysoka, stredni or nizka" % nid)
+        else:
+            n["zavaznost"] = level
+        for key, what in (("titulek", "the problem in a few words"), ("popis", "what is wrong and why it matters")):
+            if not str(n.get(key, "")).strip():
+                errors.append("finding %s: missing %s (%s)" % (nid, key, what))
+        line = n.get("radek")
+        if line is not None:
+            try:
+                line = int(line)
+            except (TypeError, ValueError):
+                line = 0
+            if line < 1:
+                errors.append("finding %s: radek must be a line number" % nid)
+                line = None
+            n["radek"] = line
+        kus = n.get("kus")
+        if kus:
+            kus = n["kus"] = str(kus)
+            if kus in parents:
+                errors.append("finding %s: kus %s is a parent piece; name the leaf piece the finding is about" % (nid, kus))
+            elif kus not in leaves:
+                errors.append("finding %s: unknown piece %s" % (nid, kus))
+            elif not n.get("soubor") and kus in file_of:
+                n["soubor"] = file_of[kus]["path"]
+        if n.get("soubor"):
+            n["soubor"] = slash(str(n["soubor"]))
+            if n["soubor"] not in by_path and not os.path.isfile(on_disk(main, roots, n["soubor"])):
+                hint = [f["path"] for f in files if f["path"].endswith("/" + n["soubor"]) or f["rel"] == n["soubor"]]
+                errors.append("finding %s: file %s does not exist%s" % (nid, n["soubor"], " (did you mean %s?)" % hint[0] if hint else ""))
+            elif not kus and line:
+                # a finding given only by file and line belongs to the piece that changes that line
+                hit = piece_at(lines_of, [pid for pid in leaves if pid in file_of and file_of[pid]["path"] == n["soubor"]], line)
+                if hit:
+                    n["kus"] = hit
+        elif line and not kus:
+            warnings.append("finding %s: radek without kus or soubor says nothing; it is reported for the whole change" % nid)
+
+
+def excerpt(f, own, line, around=3):
+    """A few lines of the diff a finding points at, as (t, number, text): around its line, else the start of its piece."""
+    if line:
+        for removed in (False, True):  # a NEW line number first, then the OLD number of a removed line
+            for hunk in f["hunks"]:
+                for j, (t, o, n, _text) in enumerate(hunk):
+                    if (t == "-" and o == line) if removed else (t != "-" and n == line):
+                        return [(t2, o2 if t2 == "-" else n2, s2) for t2, o2, n2, s2 in hunk[max(0, j - around):j + around + 1]]
+    return [(e["t"], e["o"] if e["t"] == "-" else e["n"], e["s"]) for e in own[:2 * around + 1]]
+
+
+def render_review(data, files, pieces, parents, lines_of, file_of, main, roots):
+    """The review as a readable Markdown report: verdict, table of findings, every finding with its code, the plan."""
+    md_dir = os.path.join(main, ".review")
+    by_id = {p["id"]: p for p in pieces if p.get("id")}
+    parent_of = {p["id"]: p.get("rodic") for p in pieces if p.get("id")}
+    step_of = {}
+    for i, st in enumerate(data.get("plan") or [], 1):
+        for pid in st.get("kusy", []):
+            step_of.setdefault(pid, (i, str(st.get("nazev") or "").strip()))
+
+    def step(pid):
+        for _ in range(10):
+            if pid in step_of:
+                return step_of[pid]
+            pid = parent_of.get(pid)
+            if not pid:
+                break
+        return None
+
+    def link(path, line):
+        text = "`%s%s`" % (path, ":%d" % line if line else "")
+        full = on_disk(main, roots, path)
+        if not os.path.isfile(full):  # a file this change deletes
+            return text
+        return "[%s](%s%s)" % (text, urllib.parse.quote(slash(os.path.relpath(full, md_dir))), "#L%d" % line if line else "")
+
+    def span(pid):
+        own = lines_of.get(pid) or []
+        new = [e["n"] for e in own if e["n"] is not None]
+        nums = new or [e["o"] for e in own if e["o"] is not None]
+        if not nums:
+            return ""
+        return (" ř. " if new else " původní ř. ") + (str(min(nums)) if min(nums) == max(nums) else "%d–%d" % (min(nums), max(nums)))
+
+    cell = lambda v: re.sub(r"\s+", " ", str(v or "")).replace("|", "\\|").strip()
+    findings = sorted(data.get("nalezy") or [], key=lambda n: SEVERITIES.index(n["zavaznost"]))
+    of_piece = {}
+    for n in findings:
+        of_piece.setdefault(n.get("kus"), []).append(n["id"])
+    leaves = [p for p in pieces if p.get("id") and p["id"] not in parents]
+    title = str((data.get("souhrn") or {}).get("titulek") or "").strip() or "necommitnuté změny"
+    out = ["# Review změn: %s" % title, "",
+           "%s · souborů: %d · kusů: %d · kroků plánu: %d" % (str(data.get("vytvoreno", ""))[:16].replace("T", " "), len(files), len(leaves), len(data.get("plan") or [])), ""]
+    verdict = str((data.get("review") or {}).get("zaver") or "").strip()
+    if verdict:
+        out += ["**Závěr:** %s" % verdict, ""]
+    if not findings:
+        out += ["**Nálezy:** žádné.", ""]
+    else:
+        count = lambda level: sum(1 for n in findings if n["zavaznost"] == level)
+        out += ["**Nálezy: %d** (%s)" % (len(findings), ", ".join("%s %d" % (SEVERITY_CS[l], count(l)) for l in SEVERITIES)), "",
+                "| # | Závažnost | Nález | Kde |", "| --- | --- | --- | --- |"]
+        for n in findings:
+            where = link(n["soubor"], n.get("radek")) if n.get("soubor") else "celá změna"
+            out.append("| %s | %s | %s | %s |" % (n["id"], SEVERITY_CS[n["zavaznost"]], cell(n.get("titulek")), where))
+        out += ["", "## Nálezy", ""]
+        for n in findings:
+            out += ["### %s · %s · %s" % (n["id"], SEVERITY_CS[n["zavaznost"]], cell(n.get("titulek"))), ""]
+            where = [link(n["soubor"], n.get("radek"))] if n.get("soubor") else ["celá změna"]
+            kus = by_id.get(n.get("kus"))
+            if kus:
+                where.append("kus „%s“" % cell(kus.get("titulek") or kus["id"]))
+                st = step(kus["id"])
+                if st:
+                    where.append("krok %d %s" % st)
+            out += ["**Kde:** %s" % " · ".join(where), "", str(n.get("popis") or "").strip(), ""]
+            if str(n.get("navrh") or "").strip():
+                out += ["**Návrh:** %s" % str(n["navrh"]).strip(), ""]
+            f = file_of.get(n.get("kus"))
+            rows = excerpt(f, lines_of.get(n.get("kus")) or [], n["radek"]) if f and f["path"] == n.get("soubor") and n.get("radek") else []
+            if rows:
+                fence = "~~~" if any("```" in r[2] for r in rows) else "```"
+                out += [fence + "diff"] + ["%s%5s  %s" % (t, num if num is not None else "", text[:200]) for t, num, text in rows] + [fence, ""]
+    out += ["## Plán revize", ""]
+    shown = set()
+
+    def piece_line(p):
+        shown.add(p["id"])
+        bits = [cell(p.get("titulek") or p["id"]), "`%s`%s" % (p.get("soubor", ""), span(p["id"]))]
+        risk = (p.get("riziko") or {}).get("uroven")
+        if risk in ("stredni", "vysoke"):
+            bits.append("riziko %s" % RISK_CS[risk])
+        if of_piece.get(p["id"]):
+            bits.append("nálezy: %s" % ", ".join(of_piece[p["id"]]))
+        return "   - " + " · ".join(bits)
+
+    def expand(pid, depth=0):
+        if pid not in parents:
+            return [by_id[pid]] if pid in by_id else []
+        return [] if depth > 8 else [q for c in pieces if c.get("rodic") == pid and c.get("id") for q in expand(c["id"], depth + 1)]
+
+    for i, st in enumerate(data.get("plan") or [], 1):
+        why = str(st.get("proc") or "").strip()
+        out.append("%d. **%s**%s" % (i, cell(st.get("nazev") or "Krok %d" % i), ": " + why if why else ""))
+        out += [piece_line(p) for pid in st.get("kusy", []) for p in expand(pid) if p["id"] not in shown]
+    rest = [p for p in leaves if p["id"] not in shown]
+    if rest:
+        out.append("%d. **%s**" % (len(data.get("plan") or []) + 1, "Formátování a kusy mimo plán"))
+        out += [piece_line(p) for p in rest]
+    return out
+
+
+def on_disk(main, roots, path):
+    """Absolute path of a file given relative to the main directory (a working copy outside it has its name as prefix)."""
+    best = None
+    for r in roots:
+        if r["prefix"] and path.startswith(r["prefix"] + "/") and (best is None or len(r["prefix"]) > len(best["prefix"])):
+            best = r
+    return os.path.join(best["dir"], path[len(best["prefix"]) + 1:]) if best else os.path.join(main, path)
+
+
 def cmd_check(args):
-    main, _roots, files = collect(args)
+    main, roots, files = collect(args)
     target = os.path.join(main, ".review", "agent.json")
     path = os.path.abspath(args.file) if args.file else target
     try:
@@ -608,6 +903,9 @@ def cmd_check(args):
     # the validated file itself is not a change to review
     files = [f for f in files if os.path.normcase(os.path.join(main, f["path"])) != os.path.normcase(path)]
     errors, warnings = [], []
+    # A change nobody described ends up in the extension as "outside the agent's plan". That is an
+    # error unless the user narrowed the scope of the review (--partial).
+    gap = warnings if args.partial else errors
     pieces = data.get("kusy")
     if not isinstance(pieces, list) or not pieces:
         print('ERROR: "kusy" must be a non-empty list')
@@ -641,8 +939,11 @@ def cmd_check(args):
         if not str(p.get("titulek", "")).strip():
             warnings.append("%s: missing titulek" % pid)
     covered_total = changed_total = 0
+    lines_of, file_of = {}, {}  # leaf piece id -> its changed lines, its file
     for f in files:
         mine = [p for p in pieces if p.get("soubor") == f["path"] and p.get("id")]
+        for p in mine:
+            file_of[p["id"]] = f
         if f["kind"] == "binary":
             for p in mine:
                 warnings.append("%s: %s is binary or too large; the extension shows it on its own and ignores this piece" % (p["id"], f["path"]))
@@ -654,27 +955,43 @@ def cmd_check(args):
                     errors.append('%s: a piece of a workbook needs "list" with the name of a changed sheet (%s)' % (p["id"], ", ".join(sheet_names) or "no sheet changed"))
             for name, _state, _cells in f["sheets"] or []:
                 if not any(p.get("list") == name for p in mine):
-                    warnings.append('%s: sheet "%s" has changes but no piece with "list": "%s"' % (f["path"], name, name))
+                    gap.append('%s: sheet "%s" has changes but no piece with "list": "%s"' % (f["path"], name, name))
             continue
         if f["kind"] != "text" or not f["entries"]:
             continue
         owner, leaves = map_pieces(f["entries"], mine)
         changed_total += len(owner)
-        covered_total += sum(1 for o in owner if o >= 0)
         for k, p in enumerate(leaves):
-            own = [e for i, e in enumerate(f["entries"]) if owner[i] == k]
+            own = lines_of[p["id"]] = [e for i, e in enumerate(f["entries"]) if owner[i] == k]
             if not own:
                 errors.append("%s: covers no changed line of %s (radky = NEW line numbers of '+' lines, stare = OLD numbers of '-' lines)" % (p["id"], f["path"]))
+            elif f.get("approx"):
+                p.pop("otisk", None)  # no diff from the VCS to take the fingerprint from
             else:
                 p["otisk"] = fingerprint(own)
-        loose = [e for i, e in enumerate(f["entries"]) if owner[i] < 0]
-        if loose:
+        # Uncovered lines of a block that differ only in whitespace are no gap: the extension makes
+        # a formatting piece of them by itself, the same way as for "sum": true.
+        blocks = {}
+        for i, e in enumerate(f["entries"]):
+            if owner[i] < 0:
+                blocks.setdefault(e["block"], []).append(e)
+        squash = lambda es, t: "".join(re.sub(r"\s+", "", e["s"]) for e in es if e["t"] == t)
+        loose = [e for es in blocks.values() if squash(es, "+") != squash(es, "-") for e in es]
+        covered_total += len(owner) - len(loose)
+        if loose and not mine:
+            gap.append("%s: changed file without any piece (%d changed lines); see: diff --path %s" % (f["path"], len(loose), f["path"]))
+        elif loose:
             spans = sorted({("+%d" % e["n"]) if e["t"] == "+" else ("-%d" % e["o"]) for e in loose}, key=lambda s: (int(s[1:]), s[0] != "-"))
-            warnings.append("%s: %d changed lines belong to no piece (%s%s); the extension will show them without a description" % (f["path"], len(loose), ", ".join(spans[:12]), ", ..." if len(spans) > 12 else ""))
-    described = {p.get("soubor") for p in pieces}
-    for f in files:
-        if f["path"] not in described and f["kind"] == "text" and f["entries"]:
-            warnings.append("%s: changed file without any piece" % f["path"])
+            gap.append("%s: %d changed lines belong to no piece (%s%s); add pieces for them, one piece may span several hunks" % (f["path"], len(loose), ", ".join(spans[:12]), ", ..." if len(spans) > 12 else ""))
+    for src in data.get("soubory") or []:
+        cesta, zdroj = slash(str(src.get("cesta") or "")), slash(str(src.get("zdroj") or ""))
+        if not zdroj:
+            continue
+        if cesta not in by_path:
+            warnings.append("soubory: %s is not among the changes" % cesta)
+        # a source deleted by this very change is fine: the extension reads it from the VCS
+        if zdroj not in by_path and not os.path.isfile(on_disk(main, roots, zdroj)):
+            warnings.append("soubory: source %s of %s does not exist; the extension cannot compare against it" % (zdroj, cesta))
     plan = data.get("plan") or []
     planned = set()
     for s in plan:
@@ -698,15 +1015,20 @@ def cmd_check(args):
                 if not pid:
                     return False
             return False
-        missing = [pid for pid in parent_of if pid not in parents and not is_planned(pid)]
+        formatting = {p["id"] for p in pieces if p.get("id") and p.get("sum") is True}
+        missing = [pid for pid in parent_of if pid not in parents and pid not in formatting and not is_planned(pid)]
         if missing:
-            warnings.append("pieces not in any plan step: %s" % ", ".join(missing[:15]))
+            errors.append("pieces not in any plan step: %s%s" % (", ".join(missing[:15]), ", ..." if len(missing) > 15 else ""))
+    all_parents = {p.get("rodic") for p in pieces if p.get("rodic")}
+    check_findings(data, args, files, by_path, pieces, all_parents, lines_of, file_of, main, roots, errors, warnings)
+    reviewed = isinstance(data.get("review"), dict) or isinstance(data.get("nalezy"), list)
     data["verze"] = 2
     data.setdefault("vytvoreno", datetime.datetime.now().astimezone().isoformat(timespec="seconds"))
     for w in warnings:
         print("warning: " + w)
     for e in errors:
         print("ERROR: " + e)
+    report = os.path.join(main, ".review", "review.md")
     if not errors and not args.no_write:
         os.makedirs(os.path.dirname(target), exist_ok=True)
         with open(target, "w", encoding="utf-8", newline="\n") as fh:
@@ -714,10 +1036,17 @@ def cmd_check(args):
             fh.write("\n")
         if os.path.normcase(path) != os.path.normcase(target):
             os.remove(path)
+        # the report always matches the data: written with a review, removed without one
+        if reviewed:
+            with open(report, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write("\n".join(render_review(data, files, pieces, all_parents, lines_of, file_of, main, roots)).rstrip() + "\n")
+        elif os.path.exists(report):
+            os.remove(report)
         git_exclude(main)
-    print("%s: %d pieces, %d plan steps, %d of %d changed lines covered, %d warnings, %d errors%s" % (
+    print("%s: %d pieces, %d plan steps, %d of %d changed lines covered, %d warnings, %d errors%s%s" % (
         "FAILED" if errors else "OK", len(pieces), len(plan), covered_total, changed_total, len(warnings), len(errors),
-        "" if errors or args.no_write else "; written with fingerprints to " + slash(target)))
+        "" if errors or args.no_write else "; written with fingerprints to " + slash(target),
+        "" if errors or args.no_write or not reviewed else "; review with %d findings written to %s" % (len(data.get("nalezy") or []), slash(report))))
     return 1 if errors else 0
 
 
@@ -732,7 +1061,11 @@ def main():
     ap.add_argument("--encoding", default="cp1250")
     ap.add_argument("--context", type=int, default=3)
     ap.add_argument("--max-lines", type=int, default=400)
+    ap.add_argument("--path", action="append")
+    ap.add_argument("--out")
     ap.add_argument("--file")
+    ap.add_argument("--partial", action="store_true")
+    ap.add_argument("--review", action="store_true")
     ap.add_argument("--no-write", action="store_true")
     args = ap.parse_args()
     for stream in (sys.stdout, sys.stderr):

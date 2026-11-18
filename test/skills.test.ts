@@ -7,7 +7,9 @@ import { execFileSync } from "child_process";
 import { workspaceEnv } from "../src/host/spawn";
 import { canonicalRel, homeStateRelOf, isReviewData, resolveHomeState, resolveRel } from "../src/protocol/roots";
 import { isHelpRequest, parseInput, skillHelp } from "../src/protocol/slash";
+import { compactOkOutput } from "../src/protocol/text";
 import { loadSkills } from "../src/skills/Skills";
+import { toolRead } from "../src/tools/fs";
 
 describe("~/.copy-agent paths", () => {
   it("resolves only inside the home state dir", () => {
@@ -93,7 +95,75 @@ describe("built-in /review-plan (data for the Review změn extension)", () => {
     expect(skill?.builtin).toBe(true);
     expect(skill?.body).toContain("## Scripts shipped with this skill");
     expect(skill?.body).toMatch(/python .*review-plan\/scripts\/review_data\.py/);
-    expect(skillHelp(skill!)).toContain("Použití: /review-plan");
+    expect(skillHelp(skill!)).toContain("Použití: /review-plan [--review]");
+    // výpis změn jde přes soubor a <read>, ne výstupem příkazu
+    expect(skill?.body).toContain("review_data.py diff --out .copy-agent/review-diff.txt</run>");
+    expect(skill?.body).toContain('<read path=".copy-agent/review-diff.txt" lines="1-100000"/>');
+    expect(skill?.body).toContain("## Full review: `--review`");
+  });
+
+  it.skipIf(!python || !has("git", "--version"))("the whole listing reaches the model through a file, not through the shortened command output", async () => {
+    const ws = fs.mkdtempSync(path.join(os.tmpdir(), "copy-agent-rp-"));
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: ws, stdio: "pipe" });
+    git("init", "-q");
+    git("config", "user.email", "test@example.invalid");
+    git("config", "user.name", "Test");
+    fs.writeFileSync(path.join(ws, ".gitignore"), ".copy-agent/\n");
+    fs.writeFileSync(path.join(ws, "a.txt"), "one\ntwo\n");
+    git("add", "-A");
+    git("-c", "commit.gpgsign=false", "commit", "-q", "-m", "init");
+    // malá úprava existujícího souboru a velký nový soubor za ní
+    fs.writeFileSync(path.join(ws, "a.txt"), "ONE\ntwo\n");
+    fs.writeFileSync(path.join(ws, "b.txt"), Array.from({ length: 300 }, (_, i) => `řádek nového souboru ${i + 1}`).join("\n") + "\n");
+    const script = path.resolve("skills/review-plan/scripts/review_data.py");
+    const env = { ...process.env, ...workspaceEnv([ws]) };
+    // Výstup úspěšného příkazu jde modelu jen jako konec: úprava a.txt by se k němu nedostala.
+    const full = execFileSync(python, [script, "diff"], { cwd: ws, env, encoding: "utf8" });
+    expect(full).toMatch(/\+1 +ONE/);
+    expect(compactOkOutput(full)).not.toMatch(/\+1 +ONE/);
+    // S --out vypíše skript jen krátké shrnutí a celý výpis si model přečte ze souboru.
+    const short = execFileSync(python, [script, "diff", "--out", ".copy-agent/review-diff.txt"], { cwd: ws, env, encoding: "utf8" });
+    expect(compactOkOutput(short)).toBe(short);
+    expect(short).toMatch(/^Listing of 2 changed files written to \.copy-agent\/review-diff\.txt: \d+ lines/);
+    const r = await toolRead(new NodeHost(ws, { log: () => undefined }), { path: ".copy-agent/review-diff.txt", lines: "1-100000" });
+    expect(r.status).toBe("ok");
+    expect(r.output).toContain("a.txt [modified] +1 -1 in 1 block");
+    expect(r.output).toMatch(/\+1 +ONE/);
+    expect(r.output).toContain("řádek nového souboru 300");
+  });
+
+  it.skipIf(!python || !has("git", "--version"))("check --review needs the findings and writes the report", () => {
+    const ws = fs.mkdtempSync(path.join(os.tmpdir(), "copy-agent-rp-"));
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: ws, stdio: "pipe" });
+    git("init", "-q");
+    git("config", "user.email", "test@example.invalid");
+    git("config", "user.name", "Test");
+    fs.writeFileSync(path.join(ws, ".gitignore"), ".copy-agent/\n");
+    fs.writeFileSync(path.join(ws, "a.txt"), "one\ntwo\n");
+    git("add", "-A");
+    git("-c", "commit.gpgsign=false", "commit", "-q", "-m", "init");
+    fs.writeFileSync(path.join(ws, "a.txt"), "one\nTWO\n");
+    fs.mkdirSync(path.join(ws, ".copy-agent"));
+    const draft = path.join(ws, ".copy-agent", "review-agent.json");
+    const data: Record<string, unknown> = { kusy: [{ id: "k", soubor: "a.txt", radky: { od: 2, do: 2 }, titulek: "Dva" }], plan: [{ krok: 1, nazev: "Vše", kusy: ["k"] }] };
+    const script = path.resolve("skills/review-plan/scripts/review_data.py");
+    const env = { ...process.env, ...workspaceEnv([ws]) };
+    const check = () => {
+      fs.writeFileSync(draft, JSON.stringify(data));
+      try {
+        return execFileSync(python, [script, "check", "--review", "--file", ".copy-agent/review-agent.json"], { cwd: ws, env, encoding: "utf8", stdio: "pipe" });
+      } catch (e) {
+        return String((e as { stdout: string }).stdout);
+      }
+    };
+    expect(check()).toMatch(/ERROR: --review: "review"[\s\S]*^FAILED/m);
+    expect(fs.existsSync(path.join(ws, ".review", "agent.json"))).toBe(false);
+    data.review = { zaver: "Jedna chyba." };
+    data.nalezy = [{ kus: "k", radek: 2, zavaznost: "vysoka", titulek: "Velká písmena", popis: "Hodnota se změnila na velká písmena." }];
+    expect(check()).toMatch(/^OK: .* review with 1 findings written to .*\.review\/review\.md$/m);
+    const md = fs.readFileSync(path.join(ws, ".review", "review.md"), "utf8");
+    expect(md).toContain("### N1 · vysoká · Velká písmena");
+    expect(md).toContain("[`a.txt:2`](../a.txt#L2)");
   });
 
   it("review data is not a project change", () => {

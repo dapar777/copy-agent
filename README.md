@@ -15,11 +15,11 @@ postavený znovu kolem Copilota v Teams; co se liší, je v [DESIGN.md](DESIGN.m
 
 ## Instalace
 
-1. Stáhněte `copy-agent-0.1.0.vsix` a `install.bat` do jedné složky (nebo naklonujte repo).
+1. Stáhněte `copy-agent-0.1.1.vsix` a `install.bat` do jedné složky (nebo naklonujte repo).
 2. Poklepejte na `install.bat`. Skript najde VS Code (potřeba 1.106 nebo novější kvůli panelu v pravém postranním panelu), nainstaluje balíček a ověří, že je vidět.
 3. Restartujte VS Code (nebo `Developer: Reload Window`).
 
-Ručně: `code --install-extension copy-agent-0.1.0.vsix --force`, nebo Extensions › „…“ › *Install from VSIX…*.
+Ručně: `code --install-extension copy-agent-0.1.1.vsix --force`, nebo Extensions › „…“ › *Install from VSIX…*.
 
 Potom si založte agenta v Copilotu podle [copilot-agent/NAVOD.md](copilot-agent/NAVOD.md): instrukce
 pro něj dostanete do schránky příkazem **Copy Agent: Zkopírovat instrukce pro agenta v Copilotu**
@@ -102,9 +102,12 @@ Když provádění akcí stojí na schválení příkazu, stavová karta zežlou
 - **Review změn před commitem**: `/review-plan` připraví data pro rozšíření
   [Review změn](https://github.com/dapar777/vscode-review) (`dapar.vscode-review`): rozdělí necommitnuté
   změny ze všech pracovních kopií (Git i SVN) na kusy, popíše je, ohodnotí riziko a sestaví plán revize.
-  Přiložený skript vypíše diff s čísly řádků, hotová data ověří proti skutečnému diffu, doplní otisky
-  a uloží jako `.review/agent.json`. Rozšíření pak samo nabídne otevření review. Složka `.review/` se
-  nepočítá mezi úpravy ke schválení a u SVN se doplní do `svn:ignore`.
+  Přiložený skript zapíše výpis změn s čísly řádků do souboru (model si ho přečte celý; výstup příkazu
+  by dostal jen zkrácený), hotová data ověří proti skutečnému diffu, doplní otisky a uloží jako
+  `.review/agent.json`. Změnu, kterou model nepopsal, kontrola nepustí. Rozšíření pak samo nabídne
+  otevření review. S přepínačem `/review-plan --review` udělá model navíc plné code review: nálezy
+  uloží ke kusům a řádkům a skript z nich vygeneruje zprávu `.review/review.md`; rozšíření je ukazuje
+  přímo u změn. Složka `.review/` se nepočítá mezi úpravy ke schválení a u SVN se doplní do `svn:ignore`.
 - **Skripty skillů znají workspace**: spouštěné příkazy dostávají `COPY_AGENT_ROOTS` (kořenové složky
   oddělené oddělovačem cest) a `COPY_AGENT_WORKSPACE_FILE` (soubor `.code-workspace`, pokud je).
 - **Odkazy na soubory** v zadání jako `#cesta/soubor.ts`, `#soubor.ts:40-80`, `#file`, `#selection`.
