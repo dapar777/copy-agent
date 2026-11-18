@@ -34,7 +34,8 @@ helps the reviewer, so never describe a change you did not see in the diff.
    - When several pieces lie in one function, procedure or class, add a parent piece (`id`, `soubor`,
      `titulek`, `radky` = the whole function in the new file) and put its id in `rodic` of the children.
    - Formatting-only changes (whitespace, indentation, reordered imports): `"sum": true`, short title.
-   - Workbook (.xlsx): one piece per changed sheet with `"list": "<sheet name>"`, no line range.
+   - Workbook (.xlsx, .xlsm, .xls): one piece per changed sheet with `"list": "<sheet name>"`, no line
+     range. The listing shows the changed cells of every sheet.
    - Binary files: no piece.
    - A new file that is a copy of another file: add `{"cesta": "<new>", "zdroj": "<original>"}` to
      `soubory` and describe what differs from the original. The original may be a file this change

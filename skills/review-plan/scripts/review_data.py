@@ -37,6 +37,7 @@ import hashlib
 import json
 import os
 import re
+import struct
 import subprocess
 import sys
 import unicodedata
@@ -481,9 +482,412 @@ def read_xlsx(data):
     return sheets, None
 
 
+# ---------------------------------------------------------------- xls (BIFF8 in an OLE2 container)
+# The same reading as src/core/xls.ts in the extension: cell values and the text of formulas.
+XLS_SIGNATURE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+XLS_FUNCS = {}
+for _item in "0:COUNT 1:IF 2:ISNA/1 3:ISERROR/1 4:SUM 5:AVERAGE 6:MIN 7:MAX 8:ROW 9:COLUMN 10:NA/0 11:NPV 12:STDEV 13:DOLLAR 14:FIXED 15:SIN/1 16:COS/1 17:TAN/1 18:ATAN/1 19:PI/0 20:SQRT/1 21:EXP/1 22:LN/1 23:LOG10/1 24:ABS/1 25:INT/1 26:SIGN/1 27:ROUND/2 28:LOOKUP 29:INDEX 30:REPT/2 31:MID/3 32:LEN/1 33:VALUE/1 34:TRUE/0 35:FALSE/0 36:AND 37:OR 38:NOT/1 39:MOD/2 40:DCOUNT/3 41:DSUM/3 42:DAVERAGE/3 43:DMIN/3 44:DMAX/3 45:DSTDEV/3 46:VAR 47:DVAR/3 48:TEXT/2 49:LINEST 50:TREND 51:LOGEST 52:GROWTH 56:PV 57:FV 58:NPER 59:PMT 60:RATE 61:MIRR/3 62:IRR 63:RAND/0 64:MATCH 65:DATE/3 66:TIME/3 67:DAY/1 68:MONTH/1 69:YEAR/1 70:WEEKDAY 71:HOUR/1 72:MINUTE/1 73:SECOND/1 74:NOW/0 75:AREAS/1 76:ROWS/1 77:COLUMNS/1 78:OFFSET 82:SEARCH 83:TRANSPOSE/1 86:TYPE/1 92:SERIESSUM/4 97:ATAN2/2 98:ASIN/1 99:ACOS/1 100:CHOOSE 101:HLOOKUP 102:VLOOKUP 105:ISREF/1 109:LOG 111:CHAR/1 112:LOWER/1 113:UPPER/1 114:PROPER/1 115:LEFT 116:RIGHT 117:EXACT/2 118:TRIM/1 119:REPLACE/4 120:SUBSTITUTE 121:CODE/1 124:FIND 125:CELL 126:ISERR/1 127:ISTEXT/1 128:ISNUMBER/1 129:ISBLANK/1 130:T/1 131:N/1 140:DATEVALUE/1 141:TIMEVALUE/1 142:SLN/3 143:SYD/4 144:DDB 148:INDIRECT 162:CLEAN/1 163:MDETERM/1 164:MINVERSE/1 165:MMULT/2 167:IPMT 168:PPMT 169:COUNTA 183:PRODUCT 184:FACT/1 189:DPRODUCT/3 190:ISNONTEXT/1 193:STDEVP 194:VARP 195:DSTDEVP/3 196:DVARP/3 197:TRUNC 198:ISLOGICAL/1 199:DCOUNTA/3 204:USDOLLAR 205:FINDB 206:SEARCHB 207:REPLACEB/4 208:LEFTB 209:RIGHTB 210:MIDB/3 211:LENB/1 212:ROUNDUP/2 213:ROUNDDOWN/2 214:ASC/1 215:DBCS/1 216:RANK 219:ADDRESS 220:DAYS360 221:TODAY/0 222:VDB 227:MEDIAN 228:SUMPRODUCT 229:SINH/1 230:COSH/1 231:TANH/1 232:ASINH/1 233:ACOSH/1 234:ATANH/1 235:DGET/3 244:INFO/1 247:DB 252:FREQUENCY/2 261:ERROR.TYPE/1 269:AVEDEV 270:BETADIST 271:GAMMALN/1 272:BETAINV 273:BINOMDIST/4 274:CHIDIST/2 275:CHIINV/2 276:COMBIN/2 277:CONFIDENCE/3 278:CRITBINOM/3 279:EVEN/1 280:EXPONDIST/3 281:FDIST/3 282:FINV/3 283:FISHER/1 284:FISHERINV/1 285:FLOOR/2 286:GAMMADIST/4 287:GAMMAINV/3 288:CEILING/2 289:HYPGEOMDIST/4 290:LOGNORMDIST/3 291:LOGINV/3 292:NEGBINOMDIST/3 293:NORMDIST/4 294:NORMSDIST/1 295:NORMINV/3 296:NORMSINV/1 297:STANDARDIZE/3 298:ODD/1 299:PERMUT/2 300:POISSON/3 301:TDIST/3 302:WEIBULL/4 303:SUMXMY2/2 304:SUMX2MY2/2 305:SUMX2PY2/2 306:CHITEST/2 307:CORREL/2 308:COVAR/2 309:FORECAST/3 310:FTEST/2 311:INTERCEPT/2 312:PEARSON/2 313:RSQ/2 314:STEYX/2 315:SLOPE/2 316:TTEST/4 317:PROB 318:DEVSQ 319:GEOMEAN 320:HARMEAN 321:SUMSQ 322:KURT 323:SKEW 324:ZTEST 325:LARGE/2 326:SMALL/2 327:QUARTILE/2 328:PERCENTILE/2 329:PERCENTRANK 330:MODE 331:TRIMMEAN/2 332:TINV/2 336:CONCATENATE 337:POWER/2 342:RADIANS/1 343:DEGREES/1 344:SUBTOTAL 345:SUMIF 346:COUNTIF/2 347:COUNTBLANK/1 350:ISPMT/4 351:DATEDIF/3 352:DATESTRING/1 353:NUMBERSTRING/2 354:ROMAN 358:GETPIVOTDATA/2 359:HYPERLINK 360:PHONETIC/1 361:AVERAGEA 362:MAXA 363:MINA 364:STDEVPA 365:VARPA 366:STDEVA 367:VARA 368:BAHTTEXT/1 369:THAIDAYOFWEEK/1 370:THAIDIGIT/1 371:THAIMONTHOFYEAR/1 372:THAINUMSOUND/1 373:THAINUMSTRING/1 374:THAISTRINGLENGTH/1 375:ISTHAIDIGIT/1 376:ROUNDBAHTDOWN/1 377:ROUNDBAHTUP/1 378:THAIYEAR/1 379:RTD".split(" "):
+    _m = re.match(r"^(\d+):([^/]+)(?:/(\d+))?$", _item)
+    XLS_FUNCS[int(_m.group(1))] = (_m.group(2), -1 if _m.group(3) is None else int(_m.group(3)))
+XLS_ERRORS = {0x00: "#NULL!", 0x07: "#DIV/0!", 0x0F: "#VALUE!", 0x17: "#REF!", 0x1D: "#NAME?", 0x24: "#NUM!", 0x2A: "#N/A"}
+XLS_BINARY = ["+", "-", "*", "/", "^", "&", "<", "<=", "=", ">=", ">", "<>", " ", ",", ":"]
+XLS_BUILTIN_NAMES = ["Consolidate_Area", "Auto_Open", "Auto_Close", "Extract", "Database", "Criteria", "Print_Area", "Print_Titles",
+                     "Recorder", "Data_Form", "Auto_Activate", "Auto_Deactivate", "Sheet_Title", "_FilterDatabase"]
+
+
+def cfb_stream(data, names):
+    """A stream of an OLE2 compound file by name (the first of names that exists), or None."""
+    u16 = lambda o: struct.unpack_from("<H", data, o)[0]
+    u32 = lambda o: struct.unpack_from("<I", data, o)[0]
+    sec, mini, cutoff, free = 1 << u16(30), 1 << u16(32), u32(56), 0xFFFFFFFC
+    at = lambda n: (n + 1) * sec
+    fat_secs = [x for x in struct.unpack_from("<109I", data, 76) if x < free]
+    n, guard = u32(68), 0
+    while n < free and at(n) + sec <= len(data) and guard < 10000:
+        fat_secs += [x for x in struct.unpack_from("<%dI" % (sec // 4 - 1), data, at(n)) if x < free]
+        n, guard = u32(at(n) + sec - 4), guard + 1
+    fat = []
+    for n in fat_secs:
+        fat += struct.unpack_from("<%dI" % (sec // 4), data, at(n)) if at(n) + sec <= len(data) else [0xFFFFFFFF] * (sec // 4)
+
+    def chain(start, table):
+        out = []
+        while start < free and start < len(table) and len(out) <= len(table):
+            out.append(start)
+            start = table[start]
+        return out
+
+    big = lambda start, size=None: b"".join(data[at(n):at(n) + sec] for n in chain(start, fat))[:size]
+    directory = big(u32(48))
+    entries = []
+    for o in range(0, len(directory) - 127, 128):
+        length = max(0, min(struct.unpack_from("<H", directory, o + 64)[0], 64) - 2)
+        start, size = struct.unpack_from("<II", directory, o + 116)
+        entries.append((directory[o:o + length].decode("utf-16-le", "replace").lower(), directory[o + 66], start, size))
+    for name in names:
+        for ename, etype, start, size in entries:
+            if etype == 2 and ename == name.lower():
+                if size >= cutoff:
+                    return big(start, size)
+                root = [e for e in entries if e[1] == 5]
+                if not root:
+                    return None
+                mini_stream = big(root[0][2], root[0][3])
+                raw = big(u32(60))
+                mini_fat = struct.unpack_from("<%dI" % (len(raw) // 4), raw)
+                return b"".join(mini_stream[n * mini:n * mini + mini] for n in chain(start, mini_fat))[:size]
+    return None
+
+
+def xls_col(c):
+    s = ""
+    c += 1
+    while c > 0:
+        c, r = divmod(c - 1, 26)
+        s = chr(65 + r) + s
+    return s
+
+
+def xls_number(x):
+    return str(int(x)) if x == x and abs(x) < 1e15 and x == int(x) else repr(x)
+
+
+def xls_formula(tok, row, col, book, shared, depth=0):
+    """Formula tokens of BIFF8 (reverse Polish notation) as text without '='. Raises on a token it does not know."""
+    u16 = lambda o: struct.unpack_from("<H", tok, o)[0]
+    stack = []
+
+    def cell(r, c, relative):
+        col_rel, row_rel, cc, rr = bool(c & 0x4000), bool(c & 0x8000), c & 0xFF, r
+        if relative:  # a reference in a shared formula is an offset from the cell with the formula
+            if row_rel:
+                rr = (row + (r - 0x10000 if r > 0x7FFF else r)) & 0xFFFF
+            if col_rel:
+                cc = (col + (cc - 0x100 if cc > 0x7F else cc)) & 0xFF
+        return ("" if col_rel else "$") + xls_col(cc), ("" if row_rel else "$") + str(rr + 1), rr, cc
+
+    def ref(o, relative):
+        a = cell(u16(o), u16(o + 2), relative)
+        return a[0] + a[1]
+
+    def area(o, relative):
+        a, b = cell(u16(o), u16(o + 4), relative), cell(u16(o + 2), u16(o + 6), relative)
+        if a[2] == 0 and b[2] == 0xFFFF:
+            return "%s:%s" % (a[0], b[0])
+        if a[3] == 0 and b[3] == 0xFF:
+            return "%s:%s" % (a[1], b[1])
+        return "%s%s:%s%s" % (a[0], a[1], b[0], b[1])
+
+    def quote(name):
+        return name if re.match(r"^[^\W\d][\w.]*$", name) else "'%s'" % name.replace("'", "''")
+
+    def sheet(ixti):
+        sup, first, last = book["xti"][ixti]
+        if not book["supbooks"][sup][0]:
+            return "[externí]"
+        if first > 0xFFF0 or last > 0xFFF0:
+            return "" if first == 0xFFFE else "#REF!"
+        a, b = book["sheets"][first], book["sheets"][last]
+        return (quote(a) if a == b else quote("%s:%s" % (a, b))) + "!"
+
+    def call(name, argc):
+        args = [stack.pop() for _ in range(argc)][::-1]
+        stack.append("%s(%s)" % (name, ",".join(args)))
+
+    p = 0
+    while p < len(tok):
+        op = tok[p]
+        p += 1
+        base = (op & 0x1F) | 0x20 if op >= 0x20 else op
+        if 0x03 <= base <= 0x11:
+            b, a = stack.pop(), stack.pop()
+            stack.append(a + XLS_BINARY[base - 3] + b)
+        elif base == 0x01:  # ptgExp: the formula is shared or an array formula stored at the cell (r, c)
+            if depth > 2:
+                raise ValueError("shared formula")
+            return xls_formula(shared[(u16(p), u16(p + 2))], row, col, book, shared, depth + 1)
+        elif base == 0x12:
+            stack.append("+" + stack.pop())
+        elif base == 0x13:
+            stack.append("-" + stack.pop())
+        elif base == 0x14:
+            stack.append(stack.pop() + "%")
+        elif base == 0x15:
+            stack.append("(%s)" % stack.pop())
+        elif base == 0x16:
+            stack.append("")
+        elif base == 0x17:
+            cch, wide = tok[p], tok[p + 1] & 1
+            raw = tok[p + 2:p + 2 + (2 * cch if wide else cch)]
+            stack.append('"%s"' % raw.decode("utf-16-le" if wide else "latin-1", "replace").replace('"', '""'))
+            p += 2 + len(raw)
+        elif base == 0x19:  # ptgAttr: control marks; only the short SUM matters for the text
+            flags, w = tok[p], u16(p + 1)
+            p += 3 + ((w + 1) * 2 if flags & 0x04 else 0)
+            if flags & 0x10:
+                call("SUM", 1)
+        elif base == 0x1C:
+            stack.append(XLS_ERRORS.get(tok[p], "#ERR!"))
+            p += 1
+        elif base == 0x1D:
+            stack.append("TRUE" if tok[p] else "FALSE")
+            p += 1
+        elif base == 0x1E:
+            stack.append(str(u16(p)))
+            p += 2
+        elif base == 0x1F:
+            stack.append(xls_number(struct.unpack_from("<d", tok, p)[0]))
+            p += 8
+        elif base == 0x20:
+            stack.append("{…}")
+            p += 7
+        elif base == 0x21:
+            name, argc = XLS_FUNCS[u16(p)]
+            if argc < 0:
+                raise ValueError("function")
+            p += 2
+            call(name, argc)
+        elif base == 0x22:
+            argc, idx = tok[p] & 0x7F, u16(p + 1) & 0x7FFF
+            p += 3
+            if idx == 255:  # an add-in function: its name is the first argument
+                args = [stack.pop() for _ in range(argc)][::-1]
+                stack.append("%s(%s)" % (args[0] if args else "?", ",".join(args[1:])))
+            else:
+                call(XLS_FUNCS[idx][0] if idx in XLS_FUNCS else "FUNC%d" % idx, argc)
+        elif base == 0x23:
+            i = u16(p)
+            stack.append(book["names"][i - 1] if 0 < i <= len(book["names"]) else "NAME%d" % i)
+            p += 4
+        elif base == 0x24:
+            stack.append(ref(p, False))
+            p += 4
+        elif base == 0x25:
+            stack.append(area(p, False))
+            p += 8
+        elif base in (0x26, 0x27, 0x28):  # ptgMem*: a wrapper, the expression follows
+            p += 6
+        elif base == 0x29:
+            p += 2
+        elif base == 0x2A:
+            stack.append("#REF!")
+            p += 4
+        elif base == 0x2B:
+            stack.append("#REF!")
+            p += 8
+        elif base == 0x2C:
+            stack.append(ref(p, True))
+            p += 4
+        elif base == 0x2D:
+            stack.append(area(p, True))
+            p += 8
+        elif base == 0x39:
+            sup, i = book["supbooks"][book["xti"][u16(p)][0]], u16(p + 2)
+            names = book["names"] if sup[0] else sup[1]
+            stack.append(names[i - 1] if 0 < i <= len(names) else "NAME%d" % i)
+            p += 6
+        elif base == 0x3A:
+            stack.append(sheet(u16(p)) + ref(p + 2, False))
+            p += 6
+        elif base == 0x3B:
+            stack.append(sheet(u16(p)) + area(p + 2, False))
+            p += 10
+        elif base in (0x3C, 0x3D):
+            stack.append(sheet(u16(p)) + "#REF!")
+            p += 6 if base == 0x3C else 10
+        else:
+            raise ValueError("token %02x" % op)
+    if len(stack) != 1:
+        raise ValueError("formula")
+    return stack[0]
+
+
+def xls_sst(wb, segs):
+    """The shared string table. It may continue in CONTINUE records even inside a string; the continued
+    characters then start with a new flags byte (another character width)."""
+    out, si = [], 0
+    p, end = segs[0][0] + 8, segs[0][0] + segs[0][1]
+    total = struct.unpack_from("<I", wb, segs[0][0] + 4)[0]
+    for _ in range(total):
+        while p >= end and si + 1 < len(segs):
+            si += 1
+            p, end = segs[si][0], segs[si][0] + segs[si][1]
+        if p + 3 > end:
+            break
+        left, flags = struct.unpack_from("<HB", wb, p)
+        p += 3
+        runs = ext = 0
+        if flags & 0x08:
+            runs = struct.unpack_from("<H", wb, p)[0]
+            p += 2
+        if flags & 0x04:
+            ext = struct.unpack_from("<I", wb, p)[0]
+            p += 4
+        wide, parts = flags & 1, []
+        while left > 0:
+            if p >= end:
+                if si + 1 >= len(segs):
+                    break
+                si += 1
+                p, end = segs[si][0], segs[si][0] + segs[si][1]
+                wide = wb[p] & 1
+                p += 1
+            take = min(left, (end - p) // 2 if wide else end - p)
+            if take <= 0:
+                p = end
+                continue
+            parts.append(wb[p:p + (2 * take if wide else take)].decode("utf-16-le" if wide else "latin-1", "replace"))
+            p += 2 * take if wide else take
+            left -= take
+        skip = 4 * runs + ext  # formatting runs and phonetics, without a flags byte
+        while skip > 0:
+            if p >= end:
+                if si + 1 >= len(segs):
+                    break
+                si += 1
+                p, end = segs[si][0], segs[si][0] + segs[si][1]
+            k = min(skip, end - p)
+            p += k
+            skip -= k
+        out.append("".join(parts))
+    return out
+
+
+def read_xls(data):
+    """Sheets of an .xls workbook as {name: {ref: value}}; a formula is '=TEXT (value)'. Returns (sheets, error)."""
+    try:
+        wb = cfb_stream(data, ["Workbook", "Book"])
+        if not wb:
+            return None, "no Excel workbook in the file"
+        u16 = lambda o: struct.unpack_from("<H", wb, o)[0]
+        u32 = lambda o: struct.unpack_from("<I", wb, o)[0]
+
+        def ustr(o, len_bytes):
+            cch = wb[o] if len_bytes == 1 else u16(o)
+            p = o + len_bytes
+            flags = wb[p]
+            p += 1 + (2 if flags & 0x08 else 0) + (4 if flags & 0x04 else 0)
+            return wb[p:p + (2 * cch if flags & 1 else cch)].decode("utf-16-le" if flags & 1 else "latin-1", "replace")
+
+        def recs(start):
+            p = start
+            while p + 4 <= len(wb):
+                rid, length = struct.unpack_from("<HH", wb, p)
+                yield rid, p + 4, length
+                p += 4 + length
+
+        if len(wb) < 8 or u16(0) != 0x0809 or u16(4) != 0x0600:
+            return None, "a workbook of Excel older than 97"
+        bounds, sst_segs, prev = [], None, 0
+        book = {"sheets": [], "names": [], "xti": [], "supbooks": []}
+        for rid, off, length in recs(0):
+            if rid == 0x000A:
+                break
+            if rid == 0x003C:
+                if prev == 0x00FC:
+                    sst_segs.append((off, length))
+                continue
+            prev = rid
+            if rid == 0x002F:
+                return None, "the workbook is protected by a password"
+            if rid == 0x0085:
+                bounds.append((u32(off), wb[off + 5], ustr(off + 6, 1)))
+            elif rid == 0x00FC:
+                sst_segs = [(off, length)]
+            elif rid == 0x01AE:
+                book["supbooks"].append((length >= 4 and u16(off + 2) == 0x0401, []))
+            elif rid == 0x0023 and book["supbooks"]:
+                cch, wide = wb[off + 6], wb[off + 7] & 1
+                book["supbooks"][-1][1].append(wb[off + 8:off + 8 + (2 * cch if wide else cch)].decode("utf-16-le" if wide else "latin-1", "replace"))
+            elif rid == 0x0017:
+                for i in range(u16(off)):
+                    if 2 + 6 * i + 6 <= length:
+                        book["xti"].append(struct.unpack_from("<HHH", wb, off + 2 + 6 * i))
+            elif rid == 0x0018:
+                cch, wide = wb[off + 3], wb[off + 14] & 1
+                name = wb[off + 15:off + 15 + (2 * cch if wide else cch)].decode("utf-16-le" if wide else "latin-1", "replace")
+                if u16(off) & 0x20 and name and ord(name[0]) < len(XLS_BUILTIN_NAMES):
+                    name = XLS_BUILTIN_NAMES[ord(name[0])]
+                book["names"].append(name)
+        book["sheets"] = [b[2] for b in bounds]
+        sst = xls_sst(wb, sst_segs) if sst_segs else []
+
+        def rk(v):
+            if v & 2:
+                n = v >> 2
+                n = n - 0x40000000 if n >= 0x20000000 else n
+            else:
+                n = struct.unpack("<d", struct.pack("<II", 0, v & 0xFFFFFFFC))[0]
+            return n / 100 if v & 1 else n
+
+        sheets = {}
+        for pos, kind, name in bounds:
+            if kind != 0:  # charts, macros and modules are no tables
+                continue
+            cells, shared, formulas, pending, last, first = {}, {}, [], None, None, True
+            for rid, off, length in recs(pos):
+                if first:
+                    first = False
+                    if rid != 0x0809:
+                        break
+                    continue
+                if rid == 0x000A:
+                    break
+                row, col = struct.unpack_from("<HH", wb, off) if length >= 4 else (0, 0)
+                ref = xls_col(col) + str(row + 1)
+                if rid == 0x00FD:
+                    i = u32(off + 6)
+                    cells[ref] = sst[i] if i < len(sst) else ""
+                elif rid in (0x0204, 0x00D6):
+                    cells[ref] = ustr(off + 6, 2)
+                elif rid == 0x0203:
+                    cells[ref] = xls_number(struct.unpack_from("<d", wb, off + 6)[0])
+                elif rid == 0x027E:
+                    cells[ref] = xls_number(rk(u32(off + 6)))
+                elif rid == 0x00BD:
+                    for i in range((length - 6) // 6):
+                        cells[xls_col(col + i) + str(row + 1)] = xls_number(rk(u32(off + 6 + 6 * i)))
+                elif rid == 0x0205:
+                    cells[ref] = XLS_ERRORS.get(wb[off + 6], "#ERR!") if wb[off + 7] else "TRUE" if wb[off + 6] else "FALSE"
+                elif rid == 0x0006:
+                    special, what, value = u16(off + 12) == 0xFFFF, wb[off + 6], ""
+                    if not special:
+                        value = xls_number(struct.unpack_from("<d", wb, off + 6)[0])
+                    elif what == 1:
+                        value = "TRUE" if wb[off + 8] else "FALSE"
+                    elif what == 2:
+                        value = XLS_ERRORS.get(wb[off + 8], "#ERR!")
+                    pending = ref if special and what == 0 else None
+                    formulas.append([ref, row, col, wb[off + 22:off + 22 + u16(off + 20)], value])
+                    last = (row, col)
+                elif rid == 0x0207 and pending:
+                    formulas[-1][4] = ustr(off, 2)
+                    pending = None
+                elif rid in (0x04BC, 0x0221):  # SHRFMLA, ARRAY: the formula several cells point to
+                    at = off + (10 if rid == 0x04BC else 14)
+                    tok = wb[at:at + u16(at - 2)]
+                    shared[(u16(off), wb[off + 4])] = tok
+                    if last:
+                        shared[last] = tok
+            for ref, row, col, tok, value in formulas:
+                try:
+                    text = xls_formula(tok, row, col, book, shared)
+                except Exception:  # noqa: BLE001 - an unknown token: the formula is shown by its fingerprint only
+                    text = "(formula %s)" % hashlib.sha256(bytes(tok)).hexdigest()[:8]
+                cells[ref] = "=%s (%s)" % (text, value)
+            sheets[name] = {r: v for r, v in cells.items() if v != ""}
+    except Exception as e:  # noqa: BLE001 - any broken workbook is reported the same way
+        return None, str(e) or type(e).__name__
+    return sheets, None
+
+
+def read_workbook(data):
+    return read_xls(data) if data[:8] == XLS_SIGNATURE else read_xlsx(data)
+
+
 def xlsx_changes(old, new):
-    a, err_a = read_xlsx(old) if old else ({}, None)
-    b, err_b = read_xlsx(new) if new else ({}, None)
+    a, err_a = read_workbook(old) if old else ({}, None)
+    b, err_b = read_workbook(new) if new else ({}, None)
     if a is None or b is None:
         return None, err_a or err_b
     out = []
@@ -563,7 +967,7 @@ def collect(args):
             if c.get("orig"):
                 f["orig"] = (root["prefix"] + "/" if root["prefix"] else "") + c["orig"]
             old, new = prov.old(c), prov.new(c)
-            if re.search(r"\.(xlsx|xlsm)$", path, re.I):
+            if re.search(r"\.(xlsx|xlsm|xls)$", path, re.I):
                 f["kind"] = "xlsx"
                 f["sheets"], f["error"] = xlsx_changes(old, new)
                 if f["sheets"] is None:

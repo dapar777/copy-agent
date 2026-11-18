@@ -15,11 +15,11 @@ postavený znovu kolem Copilota v Teams; co se liší, je v [DESIGN.md](DESIGN.m
 
 ## Instalace
 
-1. Stáhněte `copy-agent-0.1.1.vsix` a `install.bat` do jedné složky (nebo naklonujte repo).
+1. Stáhněte `copy-agent-0.1.2.vsix` a `install.bat` do jedné složky (nebo naklonujte repo).
 2. Poklepejte na `install.bat`. Skript najde VS Code (potřeba 1.106 nebo novější kvůli panelu v pravém postranním panelu), nainstaluje balíček a ověří, že je vidět.
 3. Restartujte VS Code (nebo `Developer: Reload Window`).
 
-Ručně: `code --install-extension copy-agent-0.1.1.vsix --force`, nebo Extensions › „…“ › *Install from VSIX…*.
+Ručně: `code --install-extension copy-agent-0.1.2.vsix --force`, nebo Extensions › „…“ › *Install from VSIX…*.
 
 Potom si založte agenta v Copilotu podle [copilot-agent/NAVOD.md](copilot-agent/NAVOD.md): instrukce
 pro něj dostanete do schránky příkazem **Copy Agent: Zkopírovat instrukce pro agenta v Copilotu**
@@ -102,6 +102,7 @@ Když provádění akcí stojí na schválení příkazu, stavová karta zežlou
 - **Review změn před commitem**: `/review-plan` připraví data pro rozšíření
   [Review změn](https://github.com/dapar777/vscode-review) (`dapar.vscode-review`): rozdělí necommitnuté
   změny ze všech pracovních kopií (Git i SVN) na kusy, popíše je, ohodnotí riziko a sestaví plán revize.
+  Změny v sešitech Excelu (`.xlsx`, `.xlsm` i starý `.xls`) vidí model po buňkách.
   Přiložený skript zapíše výpis změn s čísly řádků do souboru (model si ho přečte celý; výstup příkazu
   by dostal jen zkrácený), hotová data ověří proti skutečnému diffu, doplní otisky a uloží jako
   `.review/agent.json`. Změnu, kterou model nepopsal, kontrola nepustí. Rozšíření pak samo nabídne
