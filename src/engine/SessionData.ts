@@ -57,7 +57,7 @@ export interface SessionData {
   bigChangeSinceReview?: boolean;
 }
 
-export type SuggestionKind = "skill" | "script" | "instructions" | "rule" | "hook" | "allow" | "setting" | "task" | "agent";
+export type SuggestionKind = "skill" | "tool" | "script" | "instructions" | "rule" | "hook" | "allow" | "setting" | "task" | "agent";
 
 export interface Suggestion {
   id: string;

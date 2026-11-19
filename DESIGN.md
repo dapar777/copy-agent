@@ -89,7 +89,7 @@ a `AGENTS.md` do `.gitignore` a do `svn:ignore` každé složky pod správou ver
 src/
 ├── extension.ts            aktivace, příkazy, stavový řádek
 ├── protocol/               čistá vrstva (testovaná): schema, parser, prompt, edit, section, diff, refs, slash, detect, roots, text
-├── tools/                  nástroje nad Hostem: fs, grep, run, bundle, check, context (auto-kontext), refs, runner (souběžné čtení)
+├── tools/                  nástroje nad Hostem: fs, grep, run, bundle, check, context (auto-kontext), refs, runner (souběžné čtení), scripttools (<call>), runtime
 ├── engine/                 TurnEngine (smyčka kola bez UI), Controller (VS Code orchestrace), Session, SessionData, Transcript
 ├── host/                   Host rozhraní, NodeHost (CLI/testy), VsCodeHost, spawn, screenshot
 ├── clipboard/              ClipboardBridge, ClipboardOwner (detekce vložení), FileReplyWatcher
@@ -101,6 +101,37 @@ src/
 ```
 
 Žádné runtime závislosti; jen VS Code API a Node. Balení přes esbuild, testy vitest (`test/`).
+
+## Nástroje (`<call>`)
+
+Mezi skillem (text s postupem, skript si model pouští přes `<run>` a čte jeho výstup) a MCP (Copilot
+v Teams ho připojit neumí). Nástroj je funkce se specifikací; Copy Agent je pro model v Teams jeho
+„MCP klient“: model napíše `<call>`, Copy Agent nástroj spustí a vrátí odpověď.
+
+- **Složka** `~/.copy-agent/tools/<název>/` (globální) nebo `.copy-agent/tools/<název>/` (projekt, má
+  přednost): `tool.json` + skript. `tool.json`: `name` (= složka), `description`, `inputSchema` (JSON
+  Schema jako u nástrojů MCP: `type`, `description`, `enum`, `default`, `pattern`, `minimum`, `maximum`,
+  `items`, `required`), `output`, `run` (příkaz ve složce nástroje; `python …` se přepíše na příkaz,
+  kterým tu Python opravdu jde spustit), `readOnly`, `timeout` (s, výchozí 30), `maxChars` (výchozí
+  20 000), `examples`. Neplatný `tool.json` se modelu nenabízí; panel ukáže chyby.
+- **Smlouva skriptu**: na stdin jeden JSON `{"args", "tool", "workspace", "roots"}`, prostředí navíc
+  `COPY_AGENT_WORKSPACE`, `COPY_AGENT_TOOL_DIR`, `COPY_AGENT_ROOTS`; odpověď na stdout (JSON se zhustí na
+  řádek, jinak text); chyba = nenulový návratový kód a text na stderr. Každé volání je nový proces.
+- **Volání**: `<call tool="x" a="1"/>` (atributy se převedou podle schématu na čísla, true/false,
+  seznamy) nebo `<call tool="x">{JSON}</call>`. Argumenty se ověří před spuštěním; chyba se vrátí
+  s podpisem. Výsledek `<result of="call" tool="x" …krátké argumenty… status ms>`. Čtecí nástroje běží
+  souběžně s ostatními čtecími akcemi. Odpověď nad `maxChars` jde do `.copy-agent/out/call-…`, model
+  dostane začátek (celé řádky) a cestu pro `<read lines>`.
+- **Důvěra** (`ToolGate`): otisk obsahu složky (bez `data/`, `__pycache__`, `.pyc`) uložený v globalState
+  rozšíření. Nový nebo změněný nástroj se spustí až po schválení, i globální: model smí zapisovat do
+  `~/.copy-agent`, takže by jinak mohl přepsat důvěryhodný nástroj a spustit libovolný kód bez dotazu.
+  Nástroj bez `readOnly: true` se schvaluje při každém volání. Režim auto povoluje i nástroje.
+- **Po zápisu**: když blok změnil složku nástroje a nástroj nevolal, Copy Agent ho po bloku vyzkouší na
+  příkladech (nejvýš 3, jen čtecí nástroj); chybný `tool.json` vrátí jako chybu, takže `<done>` neprojde.
+- **Vznik**: skill `/tool-creator`, návrh `<suggest kind="tool">` (tělo = tool.json, pak `--- run.py ---`
+  a skript), nebo ručně.
+- Logika je v `src/tools/scripttools.ts` bez `vscode` (testy `test/scripttools.test.ts`); schvalovací
+  karta, `/tools` a list v panelu jsou v `Controller` a `SidebarView`.
 
 ## 8. Známá omezení
 

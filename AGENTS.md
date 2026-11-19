@@ -16,6 +16,9 @@
   bez `vscode` a má testy; `ReviewManager` a panel se Vitestem netestují.
 - `skills/review-plan` (skript i pravidla) je kopie ze `dapar777/vscode-review` (`skill/review-plan`);
   mění se tam i tady, SKILL.md se liší jen kroky pro protokol Copy Agenta.
+- Nástroje pro `<call>` (načtení `tool.json`, kontrola argumentů, spuštění, otisk a důvěra) jsou v
+  `src/tools/scripttools.ts` bez `vscode`, testy v `test/scripttools.test.ts` (potřebují Python 3, jinak
+  se testy se skriptem přeskočí). Popis je v DESIGN.md, oddíl Nástroje.
 - Neměň `package.json` `contributes` bez doplnění odpovídajícího `registerCommand` v `src/extension.ts`.
 - Instrukce pro agenta v Copilotu se generují: po změně `src/protocol/prompt.ts` nebo `schema.ts`
   spusť `npm run build && node dist/gen-instructions.js --write` (limit 8 000 znaků, hlídá test).

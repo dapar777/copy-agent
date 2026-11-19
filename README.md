@@ -15,11 +15,11 @@ postavený znovu kolem Copilota v Teams; co se liší, je v [DESIGN.md](DESIGN.m
 
 ## Instalace
 
-1. Stáhněte `copy-agent-0.2.2.vsix` a `install.bat` do jedné složky (nebo naklonujte repo).
+1. Stáhněte `copy-agent-0.3.0.vsix` a `install.bat` do jedné složky (nebo naklonujte repo).
 2. Poklepejte na `install.bat`. Skript najde VS Code (potřeba 1.106 nebo novější kvůli panelu v pravém postranním panelu), nainstaluje balíček a ověří, že je vidět.
 3. Restartujte VS Code (nebo `Developer: Reload Window`).
 
-Ručně: `code --install-extension copy-agent-0.2.2.vsix --force`, nebo Extensions › „…“ › *Install from VSIX…*.
+Ručně: `code --install-extension copy-agent-0.3.0.vsix --force`, nebo Extensions › „…“ › *Install from VSIX…*.
 
 Potom si založte agenta v Copilotu podle [copilot-agent/NAVOD.md](copilot-agent/NAVOD.md): instrukce
 pro něj dostanete do schránky příkazem **Copy Agent: Zkopírovat instrukce pro agenta v Copilotu**
@@ -98,13 +98,26 @@ Když provádění akcí stojí na schválení příkazu, stavová karta zežlou
   UTF-16 i CRLF), **multi-root workspace**, **obnova sezení** po restartu VS Code, **záznam průběhu**
   (`.copy-agent/transcript.jsonl`).
 - **Skilly**: vestavěné `/init` (založí `AGENTS.md`), `/commit`, `/review`, `/review-plan`, `/test`, `/fix`,
-  `/explain`, `/docs`, `/deps` a `/skill-creator`; vlastní v `~/.copy-agent/skills/` (globální, ve všech projektech)
+  `/explain`, `/docs`, `/deps`, `/skill-creator` a `/tool-creator`; vlastní v `~/.copy-agent/skills/` (globální, ve všech projektech)
   nebo `.copy-agent/skills/` (projekt), soubor `název.md` nebo `název/SKILL.md` i se skripty.
   `/skill-creator <název> <k čemu je> [--local]` nový skill vytvoří přímo na správné místo (výchozí
   globálně; model smí mimo workspace zapisovat jen do `~/.copy-agent/`), se sekcí Help; `/název --help`
   ji zobrazí v panelu bez kola s modelem. Seznam skillů se po změně načte sám.
   Skill, který úkol potřebuje a uživatel ho nespustil přes `/název`, si model umí vyžádat sám
   akcí `<skill name="…"/>`: dostane jeho pokyny a v další odpovědi podle nich pokračuje.
+- **Nástroje** (`<call>`): funkce se specifikací, mezi skillem a MCP. Nástroj je složka
+  `~/.copy-agent/tools/<název>/` (globální) nebo `.copy-agent/tools/<název>/` (projekt) s `tool.json`
+  (popis, argumenty jako JSON Schema, co vrací, příkaz) a skriptem v Pythonu. Model v promptu vidí jen
+  podpis a popis, pošle `<call tool="db-object" name="INVOICE_LINE"/>` (nebo JSON v těle), Copy Agent
+  argumenty ověří podle schématu, spustí skript (argumenty jako JSON na stdin) a vrátí modelu jen
+  odpověď. Skript model nečte a výstup se neořezává na 3 000 znaků: delší odpověď (nad `maxChars`, výchozí
+  20 000) se uloží do `.copy-agent/out/` a model dostane začátek a cestu. Bezpečnost: nový nástroj
+  i nástroj, jehož obsah se od povolení změnil, se spustí až po schválení (důvěra se váže na otisk obsahu
+  složky, kromě podsložky `data/`); nástroj bez `"readOnly": true` se schvaluje při každém volání;
+  režim auto povoluje nástroje stejně jako příkazy. Nový nástroj vytvoří `/tool-creator <název> <co vrací>`
+  a hned po uložení ho Copy Agent vyzkouší na příkladech z `tool.json`. Seznam `/tools`, v panelu ikona
+  klíče: stav, formulář podle argumentů, příklady a poslední volání. Model může nástroj navrhnout i sám
+  (`<suggest kind="tool">`). Vypnout: `copyAgent.tools.enabled`.
 - **Skripty v Pythonu** (`copyAgent.scripts.language`, výchozí `python`): když má model něco udělat
   skriptem, navrhnout automatizaci nebo dát skript ke skillu, píše ho v Pythonu jen se standardní
   knihovnou, ne v PowerShellu. V promptu se k tomu dozví, že `<run>` na Windows pouští `cmd.exe`, a jestli
@@ -141,7 +154,7 @@ Když provádění akcí stojí na schválení příkazu, stavová karta zežlou
 | Copy Agent: Projít změny, Přijmout / Zamítnout všechny změny | |
 
 Ovládací příkazy v panelu: `/plan`, `/suggest`, `/auto`, `/resend`, `/undo`, `/stop`, `/new`, `/status`,
-`/skills`, `/instructions`, `/help`.
+`/skills`, `/tools`, `/instructions`, `/help`.
 
 ## Nastavení
 
@@ -158,6 +171,7 @@ Tlačítko ⚙ v panelu, nebo `Ctrl+,` a hledat `copyAgent`. Nejdůležitější
   další kolo.
 - `copyAgent.run.autoAllow`, `copyAgent.run.allowPatterns`, `copyAgent.run.deny`, `copyAgent.run.approval`.
 - `copyAgent.protectedPaths`, `copyAgent.checkpoint.git`, `copyAgent.files.defaultEncoding`.
+- `copyAgent.tools.enabled` (true) – nástroje pro `<call>`; `copyAgent.scripts.language` (`python`) – v čem model píše skripty.
 
 Instrukce pro projekt (příkazy, konvence) patří do `AGENTS.md` (nebo `COPY-AGENT.md`) v kořeni
 workspace; založí ho `/init`. Globální instrukce a pravidla: `~/.copy-agent/AGENTS.md`, `~/.copy-agent/rules.md`.

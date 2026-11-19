@@ -18,6 +18,8 @@ import { buildAgentInstructions, DEFAULT_OPTIONS, splitPrompt } from "../protoco
 import { BUILTIN_COMMANDS, composeTask, parseInput } from "../protocol/slash";
 import { STATE_DIR } from "../protocol/roots";
 import { loadSkills } from "../skills/Skills";
+import { runtimeInfo } from "../tools/runtime";
+import { loadScriptTools, ToolGate } from "../tools/scripttools";
 
 const OUTBOX = `${STATE_DIR}/outbox.md`;
 const INBOX = `${STATE_DIR}/inbox.md`;
@@ -36,6 +38,12 @@ async function main(): Promise<void> {
   const rootAbs = path.resolve(root);
   const host = new NodeHost(rootAbs, { autoConfirm: true, log: (l) => console.log("  " + l) });
   const transcript = new Transcript(host);
+  // headless: nástrojům se věří a volání se povolí (zaloguje se), stejně jako příkazy s autoConfirm
+  const trust = new Map<string, string>();
+  const gate = new ToolGate({ get: (f) => trust.get(f), set: (f, h) => void trust.set(f, h) }, async (req) => {
+    console.log(`  ⚙ tool ${req.tool.name} (${req.trust}${req.writes ? ", changes data" : ""}) allowed: ${JSON.stringify(req.args)}`);
+    return true;
+  });
   const engine = new TurnEngine(host, {
     ...DEFAULT_OPTIONS,
     target: rest.includes("--generic") ? "generic" : "copilot-agent",
@@ -44,6 +52,7 @@ async function main(): Promise<void> {
     autoContext: !rest.includes("--no-auto"),
     bundleInline: false,
     skills: () => loadSkills(rootAbs, path.join(__dirname, "..", "skills")),
+    tools: { list: () => loadScriptTools(rootAbs), gate, python: async () => (await runtimeInfo()).python?.command },
   });
 
   const load = async (): Promise<SessionData> => JSON.parse(await host.readFile(STATE)) as SessionData;

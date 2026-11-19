@@ -14,6 +14,7 @@ import { toolGlob, toolLs, toolRead } from "./fs";
 import { toolGrep } from "./grep";
 import { toolRun } from "./run";
 import { takeScreenshot } from "./screenshot";
+import { CallTools, callInput, invokeTool, ScriptTool, signature, splitLongResponse, toolNameOfPath } from "./scripttools";
 
 /** Napojení na review změn (ve VS Code); headless běh ho nepotřebuje. */
 export interface ChangeListener {
@@ -82,7 +83,9 @@ export interface RunContext {
   onEnd?: (action: Action, durationMs: number) => void;
 }
 
-const SUGGEST_KINDS = new Set(["skill", "script", "instructions", "rule", "hook", "allow", "setting", "task", "agent"]);
+const SUGGEST_KINDS = new Set(["skill", "tool", "script", "instructions", "rule", "hook", "allow", "setting", "task", "agent"]);
+/** Atributy výsledku, které argument nástroje nesmí přepsat. */
+const RESULT_ATTRS = new Set(["of", "tool", "status", "example", "check", "attached"]);
 const PARALLEL = 6;
 
 /**
@@ -97,13 +100,39 @@ export class ToolRunner {
     private readonly bundleOptions: BundleOptions = {},
     /** dostupné skilly; čtou se až při akci, aby platily i právě vytvořené */
     private readonly skills?: () => SkillInfo[],
+    /** nástroje pro <call> (seznam, schvalování); bez nich <call> hlásí, že žádné nejsou */
+    private readonly tools?: CallTools,
   ) {}
 
   private lastChange: LastChange | undefined;
+  /** nástroje, jejichž složku blok změnil: název → cesta ke složce */
+  private touchedTools = new Map<string, string>();
+  private toolCache: ScriptTool[] | undefined;
+
+  /** Seznam nástrojů; načte se znovu, když blok změnil některou jejich složku. */
+  private toolList(): ScriptTool[] {
+    return (this.toolCache ??= this.tools?.list() ?? []);
+  }
+
+  private findTool(name: string | undefined): ScriptTool | undefined {
+    const n = (name ?? "").trim().replace(/^\//, "").toLowerCase();
+    return this.toolList().find((t) => t.name === n);
+  }
+
+  /** Smí akce běžet souběžně s ostatními čtecími? <call> jen u nástroje, který jen čte. */
+  private parallel(a: Action): boolean {
+    if (a.tool === "call") {
+      const t = this.findTool(a.attrs.tool);
+      return !!t && t.readOnly && !t.errors.length;
+    }
+    return READ_ONLY_TOOLS.has(a.tool) && a.tool !== "screenshot";
+  }
 
   async runAll(actions: Action[], turn: number, ctx: RunContext = {}): Promise<RunOutcome> {
     const outcome: RunOutcome = { results: [], changedFiles: false, changedPaths: [], changes: [], statuses: [], dialog: [], suggestions: [] };
     this.lastChange = undefined;
+    this.touchedTools = new Map();
+    this.toolCache = undefined;
     let i = 0;
     while (i < actions.length) {
       if (ctx.signal?.aborted) {
@@ -113,7 +142,7 @@ export class ToolRunner {
       }
       // skupina čtecích akcí (bez screenshotů, ty mění popředí) běží souběžně
       const group: Action[] = [];
-      while (i < actions.length && READ_ONLY_TOOLS.has(actions[i].tool) && actions[i].tool !== "screenshot" && group.length < PARALLEL) group.push(actions[i++]);
+      while (i < actions.length && this.parallel(actions[i]) && group.length < PARALLEL) group.push(actions[i++]);
       if (group.length > 1) {
         const results = await Promise.all(group.map((a) => this.timed(a, turn, outcome, ctx)));
         for (const r of results) if (r) outcome.results.push(r);
@@ -123,7 +152,94 @@ export class ToolRunner {
       const r = await this.timed(a, turn, outcome, ctx);
       if (r) outcome.results.push(r);
     }
+    await this.tryChangedTools(actions, turn, outcome, ctx);
     return outcome;
+  }
+
+  /**
+   * Blok změnil složku nástroje a nástroj v něm nevolal: Copy Agent ho hned vyzkouší na příkladech
+   * z tool.json, aby model viděl, jestli odpovídá, jak má (nebo co je v tool.json špatně).
+   * Nástroj, který může měnit data, se sám nespouští.
+   */
+  private async tryChangedTools(actions: Action[], turn: number, outcome: RunOutcome, ctx: RunContext): Promise<void> {
+    if (!this.tools || !this.touchedTools.size) return;
+    const called = new Set(actions.filter((a) => a.tool === "call").map((a) => (a.attrs.tool ?? "").trim().replace(/^\//, "").toLowerCase()));
+    let index = actions.length;
+    for (const [name, folder] of [...this.touchedTools].sort(([a], [b]) => a.localeCompare(b))) {
+      if (called.has(name) || ctx.signal?.aborted) continue;
+      const attrs = { tool: name, check: "after change" };
+      const tool = this.findTool(name);
+      if (!tool) {
+        if ((await this.host.exists(folder)) && !(await this.host.exists(`${folder}/tool.json`))) {
+          outcome.results.push({ tool: "call", attrs, status: "error", output: `The folder ${folder} has no tool.json, so it is not a tool yet. Write ${folder}/tool.json (name, description, inputSchema, run, readOnly, examples).` });
+        }
+        continue;
+      }
+      if (tool.errors.length) {
+        outcome.results.push({ tool: "call", attrs, status: "error", output: `tool.json of the tool ${name} is invalid, the tool cannot run:\n${tool.errors.map((e) => "- " + e).join("\n")}` });
+        continue;
+      }
+      if (!tool.readOnly) {
+        outcome.results.push({ tool: "call", attrs, status: "ok", output: `The tool ${name} is saved. It was not tried automatically because it can change data (tool.json has no "readOnly": true); call it yourself when that is safe.` });
+        continue;
+      }
+      if (!tool.examples.length) {
+        outcome.results.push({ tool: "call", attrs, status: "error", output: `The tool ${name} is saved, but tool.json has no "examples" to try it on. Add at least one {"args": {…}} that works on any machine and changes nothing.` });
+        continue;
+      }
+      for (const [i, ex] of tool.examples.slice(0, 3).entries()) {
+        const a: Action = { tool: "call", attrs: { tool: name }, body: JSON.stringify(ex.args), index: index++ };
+        ctx.onStart?.(a);
+        const started = Date.now();
+        const r = await this.call(a, turn, ctx.signal, i + 1);
+        ctx.onEnd?.(a, Date.now() - started);
+        this.host.log(`call ${name} (příklad ${i + 1}) → ${r.status}${r.meta ? " " + JSON.stringify(r.meta) : ""}`);
+        outcome.results.push(r);
+      }
+    }
+  }
+
+  /** <call>: nástroj ze seznamu. Argumenty se ověří, skript se spustí a model dostane jeho odpověď. */
+  private async call(a: Action, turn: number, signal?: AbortSignal, example?: number): Promise<ActionResult> {
+    const head: Record<string, string> = { tool: (a.attrs.tool ?? "").trim() };
+    if (example) head.example = String(example);
+    const tool = this.findTool(a.attrs.tool);
+    if (!tool) {
+      const usable = this.toolList().filter((t) => !t.errors.length);
+      return { tool: "call", attrs: head, status: "error", output: `Unknown tool "${a.attrs.tool ?? ""}". ${usable.length ? `Available: ${usable.map(signature).join(", ")}.` : "No tools are available here; use other actions."}` };
+    }
+    head.tool = tool.name;
+    if (tool.errors.length) return { tool: "call", attrs: head, status: "error", output: `The tool ${tool.name} cannot run, its tool.json is invalid:\n${tool.errors.map((e) => "- " + e).join("\n")}` };
+    const parsed = callInput(a.attrs, a.body);
+    if (parsed.errors.length) return { tool: "call", attrs: head, status: "error", output: `${parsed.errors.join("; ")}. Signature: ${signature(tool)}`, meta: { rejected: "arguments" } };
+    const r = await invokeTool(this.tools!, tool, parsed.input, parsed.fromAttrs, {
+      workspace: this.host.absolutePath("."),
+      roots: this.host.folders.map((f) => f.path),
+      signal,
+      source: example ? "example" : "model",
+    });
+    const attrs = { ...head, ...echoArgs(r.args) };
+    if (r.rejected) return { tool: "call", attrs, status: "error", output: `Arguments rejected, the tool did not run:\n${r.rejected.map((e) => "- " + e).join("\n")}\nSignature: ${signature(tool)}`, meta: { rejected: "arguments" } };
+    if (r.status === "denied" || !r.response) return { tool: "call", attrs, status: "denied", output: r.text };
+    const res = r.response;
+    const meta: Record<string, string | number> = { ms: res.durationMs };
+    if (res.status === "error") {
+      if (res.timedOut) meta.exit = "timeout";
+      else if (res.exit !== null) meta.exit = res.exit;
+      return { tool: "call", attrs, status: "error", output: res.text, meta };
+    }
+    const long = splitLongResponse(res, tool.maxChars);
+    if (!long) return { tool: "call", attrs, status: "ok", output: res.text || "(the tool printed nothing)", meta };
+    const rel = `${STATE_DIR}/out/call-${tool.name}-${turn}-${a.index}.${res.json !== undefined ? "json" : "txt"}`;
+    await this.host.writeFile(rel, long.full);
+    return {
+      tool: "call",
+      attrs,
+      status: "ok",
+      output: `${long.head}\n[… the response has ${long.full.length} characters, more than this tool's limit of ${tool.maxChars}. The complete response is in ${rel} (${long.lines} lines): read the parts you need with <read path="${rel}" lines="A-B"/>, or call the tool with narrower arguments.]`,
+      meta: { ...meta, chars: long.full.length, truncated: "true" },
+      fullOutputPath: rel,
+    };
   }
 
   /** Akce, jejichž atributy jsou cesty (ne vzory): sjednotí se na kanonický tvar před vykonáním. */
@@ -156,8 +272,8 @@ export class ToolRunner {
     if (!r) return undefined;
     if (r.meta?.duration === undefined && Date.now() - started > 1500) r.meta = { ...r.meta, duration: ((Date.now() - started) / 1000).toFixed(1) + "s" };
     const saveAbove = a.tool === "run" && r.status === "ok" ? Math.min(this.resultMaxChars, OK_RUN_OUTPUT_MAX) : this.resultMaxChars;
-    if (r.output && r.output.length > saveAbove && a.tool !== "read" && a.tool !== "bundle" && a.tool !== "skill") r.fullOutputPath = await this.saveFullOutput(turn, a, r.output);
-    this.host.log(`${a.tool} ${a.attrs.path ?? a.attrs.pattern ?? a.attrs.title ?? a.attrs.from ?? ""} → ${r.status}${r.meta ? " " + JSON.stringify(r.meta) : ""}`);
+    if (r.output && r.output.length > saveAbove && !["read", "bundle", "skill", "call"].includes(a.tool)) r.fullOutputPath = await this.saveFullOutput(turn, a, r.output);
+    this.host.log(`${a.tool} ${a.attrs.path ?? a.attrs.pattern ?? a.attrs.title ?? a.attrs.from ?? a.attrs.tool ?? ""} → ${r.status}${r.meta ? " " + JSON.stringify(r.meta) : ""}`);
     return r;
   }
 
@@ -194,6 +310,8 @@ export class ToolRunner {
           return this.suggest(a, outcome);
         case "skill":
           return this.skill(a);
+        case "call":
+          return await this.call(a, turn, signal);
         case "change": {
           // Popis patří ke změně těsně před ním; bez ní není k čemu ho přiřadit.
           const c = this.lastChange;
@@ -254,6 +372,11 @@ export class ToolRunner {
   }
 
   private markChanged(outcome: RunOutcome, change: ChangedFile): void {
+    const toolName = toolNameOfPath(change.path);
+    if (toolName) {
+      this.touchedTools.set(toolName, change.path.replace(/\\/g, "/").replace(/(\.copy-agent\/tools\/[^/]+)\/.*$/i, "$1"));
+      this.toolCache = undefined;
+    }
     outcome.changedFiles = true;
     if (!outcome.changedPaths.includes(change.path)) outcome.changedPaths.push(change.path);
     outcome.changes.push(change);
@@ -423,6 +546,17 @@ export class ToolRunner {
       return "";
     }
   }
+}
+
+/** Krátké textové a číselné argumenty volání se zopakují ve výsledku, aby šly výsledky přiřadit k voláním. */
+function echoArgs(args: Record<string, unknown>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(args)) {
+    if (Object.keys(out).length >= 4) break;
+    if (RESULT_ATTRS.has(k) || !/^[a-zA-Z_][\w-]*$/.test(k)) continue;
+    if (typeof v === "string" ? v.length <= 80 && !v.includes("\n") : typeof v === "number" || typeof v === "boolean") out[k] = String(v);
+  }
+  return out;
 }
 
 /** Tělo <write>, které není obsah souboru, ale odkaz („viz výše“, „beze změny“, „…“). */

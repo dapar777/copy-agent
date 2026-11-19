@@ -62,6 +62,8 @@ export interface ProjectContext {
   /** celá codebase přiložená k tomuto promptu jako soubor */
   initialBundle?: { file: string; files: number; chars: number; skipped: number };
   roots?: { name: string; path: string }[];
+  /** nástroje, které model volá akcí <call> (jen platné) */
+  tools?: PromptTool[];
   /** čím jde na tomto počítači pouštět skripty a v čem je má model psát */
   env?: { runtime: RuntimeInfo; scripts: ScriptLanguage };
   existing?: {
@@ -72,6 +74,34 @@ export interface ProjectContext {
     settings?: Record<string, unknown>;
     skillBodies?: { name: string; body: string }[];
   };
+}
+
+/** Nástroj v promptu: podpis, popis, co vrací, popisy argumentů. */
+export interface PromptTool {
+  name: string;
+  signature: string;
+  description: string;
+  output?: string;
+  readOnly: boolean;
+  params?: { name: string; description: string }[];
+}
+
+/**
+ * Seznam nástrojů pro model. Každý jedním řádkem (podpis → co vrací: popis), popisy argumentů
+ * odsazeně pod ním. Kód nástroje model nevidí a nepotřebuje.
+ */
+export function toolsSection(tools: PromptTool[]): string[] {
+  if (!tools.length) return [];
+  const lines = ['## Tools (call them with <call>; you get only the response, never the code)', ""];
+  for (const t of tools) {
+    lines.push(`- ${t.signature}${t.output ? ` → ${t.output}` : ""}: ${t.description}${t.readOnly ? "" : " (changes data: the user confirms each call)"}`);
+    for (const p of t.params ?? []) lines.push(`    ${p.name}: ${p.description}`);
+  }
+  lines.push(
+    'Call: <call tool="name" arg="value"/>, or <call tool="name">{"arg": …}</call> for lists, objects and long text. Arguments are checked before the tool runs; several read-only calls in one reply run together. When a listed tool gives what you need, call it instead of writing a <run> command or reading files for the same data.',
+    "",
+  );
+  return lines;
 }
 
 /** Jazyk, ve kterém má model psát skripty; `auto` nechává volbu na něm. */
@@ -123,7 +153,7 @@ export const FENCE = "````";
 function actionLines(short: boolean): string[] {
   return TOOLS.map((t) => {
     const attrs = t.attrs.map((a) => `${a.name}${a.required ? "" : "?"}`).join(" ");
-    const sig = t.hasBody ? `<${t.name}${attrs ? " " + attrs : ""}>body</${t.name}>` : `<${t.name}${attrs ? " " + attrs : ""}/>`;
+    const sig = t.signature ?? (t.hasBody ? `<${t.name}${attrs ? " " + attrs : ""}>body</${t.name}>` : `<${t.name}${attrs ? " " + attrs : ""}/>`);
     if (short) return `- ${sig}: ${t.short ?? t.doc}`;
     const docs = t.attrs.map((a) => `${a.name}${a.required ? "" : "?"}: ${a.doc}`).join("; ");
     return [`### ${sig}`, t.doc, docs ? `Attributes: ${docs}` : "", t.bodyDoc ? `Body: ${t.bodyDoc}` : "", "Example:", t.example, ""].filter((l) => l !== "").join("\n");
@@ -335,6 +365,7 @@ export function buildContext(ctx: ProjectContext): string {
     for (const s of ctx.skills) parts.push(`- /${s.name}${s.scope ? ` (${s.scope})` : ""}: ${s.description}`);
     parts.push('When the task calls for one of them and its instructions are not in the task, get them with <skill name="…"/> (add args="…" for what would follow /name) and follow them in your next reply.', "");
   }
+  if (ctx.tools?.length) parts.push(...toolsSection(ctx.tools));
   return parts.join("\n");
 }
 
@@ -401,7 +432,8 @@ export function renderResult(r: ActionResult, opts: PromptOptions): string {
   if (!r.output?.trim()) return `${head}/>`;
   const body = r.output.replace(/\r\n/g, "\n");
   // obsah souboru se nikdy neusekává uprostřed (rozdělí se na části promptu); výstup příkazu ano
-  const text = r.tool === "read" || r.tool === "bundle" || r.tool === "skill" ? body : r.tool === "run" && r.status === "ok" ? compactOkOutput(body, r.fullOutputPath) : truncate(body, opts.resultMaxChars, r.fullOutputPath).text;
+  // odpověď nástroje (<call>) už je zkrácená podle jeho limitu a zbytek je v souboru
+  const text = r.tool === "read" || r.tool === "bundle" || r.tool === "skill" || r.tool === "call" ? body : r.tool === "run" && r.status === "ok" ? compactOkOutput(body, r.fullOutputPath) : truncate(body, opts.resultMaxChars, r.fullOutputPath).text;
   return `${head}>\n${text}\n</result>`;
 }
 
@@ -550,6 +582,7 @@ export function buildSuggestPrompt(sessionId: string, turn: number, transcript: 
   const ex = ctx.existing ?? {};
   if (ctx.rules?.length) existing.push(`- rules already in the preamble: ${ctx.rules.length} (listed above under "Additional rules")`);
   if (ctx.skills?.length) existing.push(`- skills: ${ctx.skills.map((s) => "/" + s.name).join(", ")}`);
+  if (ctx.tools?.length) existing.push(`- tools (called with <call>): ${ctx.tools.map((t) => t.signature).join(", ")}`);
   if (ex.hooks?.length) existing.push(`- hooks: ${ex.hooks.join("; ")}`);
   if (ex.allowPatterns?.length) existing.push(`- allow patterns (regex): ${ex.allowPatterns.join(" , ")}`);
   if (ex.autoAllow?.length) existing.push(`- commands allowed by prefix: ${ex.autoAllow.join(", ")}`);
@@ -575,11 +608,13 @@ export function buildSuggestPrompt(sessionId: string, turn: number, transcript: 
     "",
     "Analyse the work history above and propose improvements for the user to approve or reject. Use ONLY <status> and <suggest> actions, then <done>. Two levels:",
     "",
-    'A) This project (scope="project"): skill (reusable instructions invoked with /name; body starts with `# name` and a one-line description), script (a REAL runnable script, see AUTOMATION), instructions (lines for AGENTS.md: conventions, commands, pitfalls seen here), hook (JSON {"match": glob, "run": command} run after matching files change), allow (regex for commands that proved safe), task (follow-up work discovered but not done).',
+    'A) This project (scope="project"): skill (reusable instructions invoked with /name; body starts with `# name` and a one-line description), tool (a function called with arguments that returns data, see TOOLS), script (a REAL runnable script, see AUTOMATION), instructions (lines for AGENTS.md: conventions, commands, pitfalls seen here), hook (JSON {"match": glob, "run": command} run after matching files change), allow (regex for commands that proved safe), task (follow-up work discovered but not done).',
     "",
     'B) The agent itself, in EVERY project (scope="global"): wasted turns, repeated mistakes, misread results, failed actions, missing verification. Propose: rule (one concise behavioural rule), setting (JSON {"key": "copyAgent.…", "value": …}), allow (regex safe anywhere), skill or instructions with scope=global, agent (feedback for the developer of the agent that cannot be applied automatically).',
     "",
     'AUTOMATION: find work done BY HAND that will repeat (command sequences, checks before a commit or release, file transformations, repeated edits of the same shape) and propose <suggest kind="script" lang="…" file="name.ext" title="…"> whose body is the COMPLETE source of a script doing the whole job in one run (real code, arguments handled, non-zero exit on failure, usage comment at the top). It is saved to .copy-agent/scripts/ and run with <run>.',
+    "",
+    'TOOLS: when the history shows <run> commands (or a skill script) whose output had to be searched or parsed for the same kind of data again and again, propose <suggest kind="tool" title="tool-name"> instead: a function the model calls with arguments and gets a JSON response from. Body: the complete tool.json ({"name", "description", "inputSchema" as JSON Schema, "output", "run": "python run.py", "readOnly": true when it only reads, "examples": [{"args": {…}}]}), then a line `--- run.py ---` and the complete script (reads {"args": …} as JSON from stdin, prints the JSON response, errors to stderr with a non-zero exit).',
     "",
     ...(ctx.env ? environmentSection(ctx.env.runtime, ctx.env.scripts) : []),
     'Check "Already configured" first: never propose what exists or was rejected; prefer improving an existing item with update="…". At most 10 suggestions, each concrete and justified by the history (say which turn motivates it). If nothing is worth suggesting, say so in <done>.',

@@ -8,7 +8,7 @@ const TICK_MS = 500;
 const SUSPEND_GAP_MS = 5_000;
 
 /** Ukončí celý strom procesů (na Windows přes taskkill /T, jinak skupinu). */
-function terminate(child: ChildProcess): void {
+export function terminate(child: ChildProcess): void {
   const pid = child.pid;
   if (!pid) return;
   try {

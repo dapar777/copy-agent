@@ -53,6 +53,9 @@ inside another tool's folder is rejected. In a multi-root workspace the local fo
    "Environment" section of the prompt names under SCRIPTS: Python with the standard library only
    unless that section says otherwise. A skill must work on every machine, so no PowerShell or batch
    script unless the user asks for one. In the playbook call it as `python <script path>/<file>.py`.
+   When the step only fetches data the model then reads (a structure, a list, values), make it a tool
+   instead (/tool-creator): the model calls it with arguments and gets only the response, and the
+   skill's playbook just says which tool to call.
 5. Finish with `<done>` saying where the skill was saved, how to invoke it (`/<name> …`,
    `/<name> --help`) and that the skill list in the panel reloads automatically.
 

@@ -27,6 +27,7 @@ import { collectDiagnosticsSettled } from "../tools/diagnostics";
 import { renderTree } from "../tools/fs";
 import { SkillInfo, ChangeListener, looksLikePlaceholder, PLAN_FILE, RunContext, RunOutcome, ToolRunner } from "../tools/runner";
 import { runtimeInfo } from "../tools/runtime";
+import { CallTools, promptTools } from "../tools/scripttools";
 import { SessionData, Suggestion, TurnRecord } from "./SessionData";
 
 /** Projektová pravidla chování agenta (jedno na řádek). */
@@ -83,6 +84,8 @@ export interface EngineOptions extends PromptOptions {
   scriptLanguage?: ScriptLanguage;
   /** čím jde pouštět skripty; výchozí je zjištění na tomto počítači (testy si dosadí vlastní) */
   runtime?: () => Promise<RuntimeInfo>;
+  /** nástroje, které model volá akcí <call> */
+  tools?: CallTools;
 }
 
 export interface InitialBundle {
@@ -105,7 +108,7 @@ export class TurnEngine {
     private readonly opts: EngineOptions,
     listener?: ChangeListener,
   ) {
-    this.runner = new ToolRunner(host, opts.resultMaxChars, listener, { inline: opts.bundleInline ?? true }, opts.skills);
+    this.runner = new ToolRunner(host, opts.resultMaxChars, listener, { inline: opts.bundleInline ?? true }, opts.skills, opts.tools);
   }
 
   /** Před novým úkolem odloží plán předchozího sezení (hotový smaže, rozpracovaný archivuje). */
@@ -120,6 +123,8 @@ export class TurnEngine {
   async gatherContext(active?: ProjectContext["active"], skills?: ProjectContext["skills"], task?: string, excludeAuto: string[] = []): Promise<ProjectContext> {
     const ctx: ProjectContext = { workspaceName: this.host.workspaceName, tree: await renderTree(this.host, this.opts.treeMaxEntries) };
     ctx.env = { runtime: await (this.opts.runtime ?? runtimeInfo)(), scripts: this.opts.scriptLanguage ?? "python" };
+    const tools = promptTools(this.opts.tools?.list() ?? []);
+    if (tools.length) ctx.tools = tools;
     const folders = this.host.folders;
     if (folders.length > 1) {
       ctx.roots = folders;

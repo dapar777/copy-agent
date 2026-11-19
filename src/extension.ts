@@ -16,6 +16,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const approvals = new ApprovalService();
   const controller = new Controller(session, review, clipboard, checkpoint, approvals);
   controller.builtinSkillsDir = vscode.Uri.joinPath(context.extensionUri, "skills").fsPath;
+  controller.globalState = context.globalState;
   controller.reloadSkills();
   const sidebar = new SidebarView(controller, context.extensionUri);
 
