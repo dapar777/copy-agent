@@ -105,6 +105,8 @@ export class ToolRunner {
   ) {}
 
   private lastChange: LastChange | undefined;
+  /** kolik znaků výstupu úspěšného <run> dostane model (copyAgent.prompt.runOutputMaxChars); delší se uloží celý */
+  runOutputMaxChars = OK_RUN_OUTPUT_MAX;
   /** nástroje, jejichž složku blok změnil: název → cesta ke složce */
   private touchedTools = new Map<string, string>();
   private toolCache: ScriptTool[] | undefined;
@@ -271,7 +273,7 @@ export class ToolRunner {
     ctx.onEnd?.(a, Date.now() - started);
     if (!r) return undefined;
     if (r.meta?.duration === undefined && Date.now() - started > 1500) r.meta = { ...r.meta, duration: ((Date.now() - started) / 1000).toFixed(1) + "s" };
-    const saveAbove = a.tool === "run" && r.status === "ok" ? Math.min(this.resultMaxChars, OK_RUN_OUTPUT_MAX) : this.resultMaxChars;
+    const saveAbove = a.tool === "run" && r.status === "ok" ? Math.min(this.resultMaxChars, this.runOutputMaxChars) : this.resultMaxChars;
     if (r.output && r.output.length > saveAbove && !["read", "bundle", "skill", "call"].includes(a.tool)) r.fullOutputPath = await this.saveFullOutput(turn, a, r.output);
     this.host.log(`${a.tool} ${a.attrs.path ?? a.attrs.pattern ?? a.attrs.title ?? a.attrs.from ?? a.attrs.tool ?? ""} → ${r.status}${r.meta ? " " + JSON.stringify(r.meta) : ""}`);
     return r;

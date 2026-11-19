@@ -2,7 +2,7 @@
   "name": "copy-agent",
   "displayName": "Copy Agent",
   "description": "Kódovací agent pro VS Code, který s LLM mluví přes schránku: prompt → chat (Copilot v Teams, claude.ai, ChatGPT…) → odpověď → akce. Bez API klíče.",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "publisher": "dapar",
   "license": "MIT",
   "engines": {
@@ -199,6 +199,13 @@
           "type": "number",
           "default": 80000,
           "description": "Maximální délka jedné zprávy pro chat. Delší prompt se rozdělí na části (PART i/n), které vložíte po sobě; model odpoví až na poslední. Výchozí 80 000 znaků (dělení prakticky nenastává); pokud chat dlouhou zprávu odmítne, snižte."
+        },
+        "copyAgent.prompt.runOutputMaxChars": {
+          "type": "number",
+          "default": 15000,
+          "minimum": 500,
+          "maximum": 200000,
+          "description": "Kolik znaků výstupu úspěšného příkazu (<run>) dostane model naráz; když je výstup delší, jde jeho konec. Snižte, když chcete kratší prompty (u buildu nebo testů stačí závěr); zvyšte, když příkazy vypisují data, která model potřebuje celá. Celý výstup je vždy v .copy-agent/out/ a model si ho umí dočíst. Delší výstup zvětšuje prompt: nad copyAgent.prompt.maxChars se prompt dělí na části. Platí od dalšího úkolu."
         },
         "copyAgent.prompt.resultMaxChars": {
           "type": "number",

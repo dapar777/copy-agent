@@ -8,7 +8,7 @@ import { buildAgentInstructions, buildCorrectionPrompt, BundleUsage, ProjectCont
 import { parseRefs } from "../protocol/refs";
 import { homeStateRelOf, isReviewData, STATE_DIR } from "../protocol/roots";
 import { BUILTIN_COMMANDS, composeTask, isHelpRequest, parseInput, skillHelp, SlashCommand } from "../protocol/slash";
-import { decodeEntities } from "../protocol/text";
+import { decodeEntities, OK_RUN_OUTPUT_MAX } from "../protocol/text";
 import { ReviewManager } from "../review/ReviewManager";
 import { ApprovalService } from "../safety/Approvals";
 import { Checkpoint } from "../safety/Checkpoint";
@@ -972,6 +972,7 @@ export class Controller implements vscode.Disposable {
         maxChars: cfg("prompt.maxChars", 80000),
         maxParts: 6,
         resultMaxChars: cfg("prompt.resultMaxChars", 6000),
+        runOutputMaxChars: cfg("prompt.runOutputMaxChars", OK_RUN_OUTPUT_MAX),
         replyMaxChars: cfg("reply.maxChars", 9000),
         language: cfg("prompt.language", "cs"),
         treeMaxEntries: cfg("prompt.treeMaxEntries", 120),

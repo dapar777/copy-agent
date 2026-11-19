@@ -7,7 +7,8 @@
 - Kód, který sahá na `vscode` API, nelze testovat Vitestem; logiku drž v `src/protocol`, `src/tools`
   a `src/engine/TurnEngine.ts` bez importu `vscode`.
 - Komentáře a UI texty česky, texty pro model (prompt.ts, skills/) anglicky.
-- Výstup úspěšného `<run>` jde modelu jen jako posledních 3 000 znaků (`compactOkOutput`). Skript
+- Výstup úspěšného `<run>` jde modelu jen jako posledních N znaků (`compactOkOutput`; výchozí 15 000,
+  nastavení `copyAgent.prompt.runOutputMaxChars`, uživatel ho může i snížit). Skript
   skillu, jehož výstup jsou data pro model, je proto zapisuje do souboru v `.copy-agent/` a skill si
   ho čte přes `<read … lines="A-B">` ve stejné odpovědi (viz `skills/review-plan`).
 - Změny agenta se procházejí v rozšíření Review změn. Spojuje je soubor sady v `.copy-agent/review/`

@@ -1,5 +1,5 @@
 import { ActionResult, BLOCK, RESULTS, TOOLS } from "./schema";
-import { compactOkOutput, truncate } from "./text";
+import { compactOkOutput, OK_RUN_OUTPUT_MAX, truncate } from "./text";
 
 /**
  * Stavitel promptů. Dva cíle:
@@ -21,6 +21,8 @@ export interface PromptOptions {
   maxParts: number;
   /** maximální délka výstupu příkazu/hledání v promptu */
   resultMaxChars: number;
+  /** kolik znaků z konce výstupu ÚSPĚŠNÉHO příkazu (<run>) dostane model; výchozí 15 000 */
+  runOutputMaxChars?: number;
   /** kolik znaků má model nejvýš dát do jedné odpovědi (limit chatu na odpověď) */
   replyMaxChars: number;
   language: string;
@@ -420,6 +422,12 @@ export function buildInitialPrompt(sessionId: string, task: string, ctx: Project
   ].join("\n");
 }
 
+/** Limit výstupu úspěšného příkazu podle nastavení (500 až 200 000 znaků). */
+export function runOutputLimit(opts: Pick<PromptOptions, "runOutputMaxChars">): number {
+  const n = Number(opts.runOutputMaxChars);
+  return Number.isFinite(n) && n > 0 ? Math.round(Math.min(200_000, Math.max(500, n))) : OK_RUN_OUTPUT_MAX;
+}
+
 export function renderResult(r: ActionResult, opts: PromptOptions): string {
   const attrs = Object.entries(r.attrs)
     .map(([k, v]) => ` ${k}="${escapeAttr(v)}"`)
@@ -433,7 +441,7 @@ export function renderResult(r: ActionResult, opts: PromptOptions): string {
   const body = r.output.replace(/\r\n/g, "\n");
   // obsah souboru se nikdy neusekává uprostřed (rozdělí se na části promptu); výstup příkazu ano
   // odpověď nástroje (<call>) už je zkrácená podle jeho limitu a zbytek je v souboru
-  const text = r.tool === "read" || r.tool === "bundle" || r.tool === "skill" || r.tool === "call" ? body : r.tool === "run" && r.status === "ok" ? compactOkOutput(body, r.fullOutputPath) : truncate(body, opts.resultMaxChars, r.fullOutputPath).text;
+  const text = r.tool === "read" || r.tool === "bundle" || r.tool === "skill" || r.tool === "call" ? body : r.tool === "run" && r.status === "ok" ? compactOkOutput(body, r.fullOutputPath, runOutputLimit(opts)) : truncate(body, opts.resultMaxChars, r.fullOutputPath).text;
   return `${head}>\n${text}\n</result>`;
 }
 

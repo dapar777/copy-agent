@@ -114,12 +114,13 @@ describe("built-in /review-plan (data for the Review změn extension)", () => {
     git("-c", "commit.gpgsign=false", "commit", "-q", "-m", "init");
     // malá úprava existujícího souboru a velký nový soubor za ní
     fs.writeFileSync(path.join(ws, "a.txt"), "ONE\ntwo\n");
-    fs.writeFileSync(path.join(ws, "b.txt"), Array.from({ length: 300 }, (_, i) => `řádek nového souboru ${i + 1}`).join("\n") + "\n");
+    fs.writeFileSync(path.join(ws, "b.txt"), Array.from({ length: 1000 }, (_, i) => `řádek nového souboru ${i + 1}`).join("\n") + "\n");
     const script = path.resolve("skills/review-plan/scripts/review_data.py");
     const env = { ...process.env, ...workspaceEnv([ws]) };
     // Výstup úspěšného příkazu jde modelu jen jako konec: úprava a.txt by se k němu nedostala.
     const full = execFileSync(python, [script, "diff"], { cwd: ws, env, encoding: "utf8" });
     expect(full).toMatch(/\+1 +ONE/);
+    expect(full.length).toBeGreaterThan(15000);
     expect(compactOkOutput(full)).not.toMatch(/\+1 +ONE/);
     // S --out vypíše skript jen krátké shrnutí a celý výpis si model přečte ze souboru.
     const short = execFileSync(python, [script, "diff", "--out", ".copy-agent/review-diff.txt"], { cwd: ws, env, encoding: "utf8" });

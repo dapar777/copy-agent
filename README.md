@@ -15,11 +15,11 @@ postavený znovu kolem Copilota v Teams; co se liší, je v [DESIGN.md](DESIGN.m
 
 ## Instalace
 
-1. Stáhněte `copy-agent-0.3.0.vsix` a `install.bat` do jedné složky (nebo naklonujte repo).
+1. Stáhněte `copy-agent-0.3.1.vsix` a `install.bat` do jedné složky (nebo naklonujte repo).
 2. Poklepejte na `install.bat`. Skript najde VS Code (potřeba 1.106 nebo novější kvůli panelu v pravém postranním panelu), nainstaluje balíček a ověří, že je vidět.
 3. Restartujte VS Code (nebo `Developer: Reload Window`).
 
-Ručně: `code --install-extension copy-agent-0.3.0.vsix --force`, nebo Extensions › „…“ › *Install from VSIX…*.
+Ručně: `code --install-extension copy-agent-0.3.1.vsix --force`, nebo Extensions › „…“ › *Install from VSIX…*.
 
 Potom si založte agenta v Copilotu podle [copilot-agent/NAVOD.md](copilot-agent/NAVOD.md): instrukce
 pro něj dostanete do schránky příkazem **Copy Agent: Zkopírovat instrukce pro agenta v Copilotu**
@@ -110,7 +110,7 @@ Když provádění akcí stojí na schválení příkazu, stavová karta zežlou
   (popis, argumenty jako JSON Schema, co vrací, příkaz) a skriptem v Pythonu. Model v promptu vidí jen
   podpis a popis, pošle `<call tool="db-object" name="INVOICE_LINE"/>` (nebo JSON v těle), Copy Agent
   argumenty ověří podle schématu, spustí skript (argumenty jako JSON na stdin) a vrátí modelu jen
-  odpověď. Skript model nečte a výstup se neořezává na 3 000 znaků: delší odpověď (nad `maxChars`, výchozí
+  odpověď. Skript model nečte a odpověď se neořezává na konec jako u `<run>`: delší odpověď (nad `maxChars`, výchozí
   20 000) se uloží do `.copy-agent/out/` a model dostane začátek a cestu. Bezpečnost: nový nástroj
   i nástroj, jehož obsah se od povolení změnil, se spustí až po schválení (důvěra se váže na otisk obsahu
   složky, kromě podsložky `data/`); nástroj bez `"readOnly": true` se schvaluje při každém volání;
@@ -163,6 +163,9 @@ Tlačítko ⚙ v panelu, nebo `Ctrl+,` a hledat `copyAgent`. Nejdůležitější
 - `copyAgent.target` – `copilot-agent` (výchozí) / `generic`.
 - `copyAgent.prompt.maxChars` (80 000) – limit jedné zprávy chatu; delší prompt jde po částech (snižte, když chat dlouhou zprávu odmítne).
 - `copyAgent.reply.maxChars` (9 000) – kolik znaků má model dát do jedné odpovědi.
+- `copyAgent.prompt.runOutputMaxChars` (15 000) – kolik znaků výstupu úspěšného příkazu dostane model naráz
+  (u delšího výstupu jeho konec); celý výstup je v `.copy-agent/out/`. Neúspěšné příkazy a hledání:
+  `copyAgent.prompt.resultMaxChars` (6 000).
 - `copyAgent.context.fullBundle` (true) – celá codebase v příloze úvodního promptu; zaškrtávátko „celá codebase“ v panelu to přepne pro další úkol.
 - `copyAgent.context.auto` (true) – automatický výběr souborů podle zadání.
 - `copyAgent.bundle.delivery` – `file` (výchozí, Windows: soubor do schránky), `history` (Win+V), `text`.

@@ -134,7 +134,8 @@ export function truncate(text: string, max: number, fullPath?: string): { text: 
 }
 
 /** Nad tuto délku se výstup úspěšného příkazu posílá jen jako konec. */
-export const OK_RUN_OUTPUT_MAX = 3000;
+/** Výchozí počet znaků z konce výstupu úspěšného příkazu pro model (copyAgent.prompt.runOutputMaxChars). */
+export const OK_RUN_OUTPUT_MAX = 15000;
 
 /** Úspěšný příkaz s dlouhým výstupem: model potřebuje zpravidla jen závěr. */
 export function compactOkOutput(text: string, fullPath?: string, max = OK_RUN_OUTPUT_MAX): string {

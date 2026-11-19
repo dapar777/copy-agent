@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildAgentInstructions, buildContinuePrompt, buildCorrectionPrompt, buildInitialPrompt, buildResultsPrompt, buildSuggestPrompt, DEFAULT_OPTIONS, environmentSection, ProjectContext, splitPrompt } from "../src/protocol/prompt";
+import { buildAgentInstructions, buildContinuePrompt, buildCorrectionPrompt, buildInitialPrompt, buildResultsPrompt, buildSuggestPrompt, DEFAULT_OPTIONS, environmentSection, ProjectContext, renderResult, runOutputLimit, splitPrompt } from "../src/protocol/prompt";
 import { TOOLS } from "../src/protocol/schema";
 
 const ctx: ProjectContext = { workspaceName: "demo", tree: "src/a.ts\npackage.json" };
@@ -55,6 +55,24 @@ describe("prompts", () => {
     const p = buildCorrectionPrompt("s1", 2, ["No block"], { prose: "Here is what I think?", attempt: 2 });
     expect(p).toContain("<protocol-error>No block</protocol-error>");
     expect(p).toContain("correction attempt 2");
+  });
+});
+
+describe("output of a successful command", () => {
+  const out = Array.from({ length: 2000 }, (_, i) => `line ${i + 1}`).join("\n");
+  const r = { tool: "run", attrs: {}, status: "ok" as const, output: out, fullOutputPath: ".copy-agent/out/run-1-0.txt" };
+
+  it("gives the model the end of it, 15 000 characters by default, more or less by the setting", () => {
+    const def = renderResult(r, DEFAULT_OPTIONS);
+    expect(def).toContain("line 2000");
+    expect(def).not.toContain("line 100\n");
+    expect(def.length).toBeGreaterThan(14000);
+    expect(def.length).toBeLessThan(15400);
+    expect(def).toContain('Full output: <read path=".copy-agent/out/run-1-0.txt"/>');
+    expect(renderResult(r, { ...DEFAULT_OPTIONS, runOutputMaxChars: 3000 }).length).toBeLessThan(3400);
+    expect(renderResult(r, { ...DEFAULT_OPTIONS, runOutputMaxChars: 50000 })).toContain("line 1\n");
+    expect(runOutputLimit({ runOutputMaxChars: 10 })).toBe(500);
+    expect(runOutputLimit({})).toBe(15000);
   });
 });
 

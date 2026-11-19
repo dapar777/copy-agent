@@ -11,6 +11,7 @@ import {
   documentPathInTask,
   ProjectContext,
   PromptOptions,
+  runOutputLimit,
   RuntimeInfo,
   ScriptLanguage,
   SuggestionHistory,
@@ -109,6 +110,7 @@ export class TurnEngine {
     listener?: ChangeListener,
   ) {
     this.runner = new ToolRunner(host, opts.resultMaxChars, listener, { inline: opts.bundleInline ?? true }, opts.skills, opts.tools);
+    this.runner.runOutputMaxChars = runOutputLimit(opts);
   }
 
   /** Před novým úkolem odloží plán předchozího sezení (hotový smaže, rozpracovaný archivuje). */
