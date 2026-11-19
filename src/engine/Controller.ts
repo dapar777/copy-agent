@@ -4,7 +4,7 @@ import * as vscode from "vscode";
 import { ClipboardBridge, decoratePrompt } from "../clipboard/ClipboardBridge";
 import { VsCodeHost } from "../host/VsCodeHost";
 import { classifyProse, isOwnPrompt, looksLikeReply } from "../protocol/detect";
-import { buildAgentInstructions, buildCorrectionPrompt, BundleUsage, ProjectContext, ReviewMode, splitPrompt, Target } from "../protocol/prompt";
+import { buildAgentInstructions, buildCorrectionPrompt, BundleUsage, ProjectContext, ReviewMode, ScriptLanguage, splitPrompt, Target } from "../protocol/prompt";
 import { parseRefs } from "../protocol/refs";
 import { isReviewData, STATE_DIR } from "../protocol/roots";
 import { BUILTIN_COMMANDS, composeTask, isHelpRequest, parseInput, skillHelp, SlashCommand } from "../protocol/slash";
@@ -805,6 +805,7 @@ export class Controller implements vscode.Disposable {
         autoContextMaxChars: cfg("context.autoMaxChars", 14000),
         bundleInline: cfg<string>("bundle.delivery", "file") === "text",
         fullContext: cfg<boolean>("context.fullBundle", true),
+        scriptLanguage: cfg<ScriptLanguage>("scripts.language", "python"),
       },
       listener,
     );

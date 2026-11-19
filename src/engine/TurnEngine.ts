@@ -11,6 +11,8 @@ import {
   documentPathInTask,
   ProjectContext,
   PromptOptions,
+  RuntimeInfo,
+  ScriptLanguage,
   SuggestionHistory,
   summarizeTurn,
 } from "../protocol/prompt";
@@ -24,6 +26,7 @@ import { collectAutoContext, renderAutoContext } from "../tools/context";
 import { collectDiagnosticsSettled } from "../tools/diagnostics";
 import { renderTree } from "../tools/fs";
 import { SkillInfo, ChangeListener, looksLikePlaceholder, PLAN_FILE, RunContext, RunOutcome, ToolRunner } from "../tools/runner";
+import { runtimeInfo } from "../tools/runtime";
 import { SessionData, Suggestion, TurnRecord } from "./SessionData";
 
 /** Projektová pravidla chování agenta (jedno na řádek). */
@@ -76,6 +79,10 @@ export interface EngineOptions extends PromptOptions {
   bundleInline?: boolean;
   /** celá codebase jako příloha úvodního promptu (bez limitu velikosti); výchozí ano */
   fullContext?: boolean;
+  /** jazyk, ve kterém má model psát skripty; výchozí Python */
+  scriptLanguage?: ScriptLanguage;
+  /** čím jde pouštět skripty; výchozí je zjištění na tomto počítači (testy si dosadí vlastní) */
+  runtime?: () => Promise<RuntimeInfo>;
 }
 
 export interface InitialBundle {
@@ -112,6 +119,7 @@ export class TurnEngine {
 
   async gatherContext(active?: ProjectContext["active"], skills?: ProjectContext["skills"], task?: string, excludeAuto: string[] = []): Promise<ProjectContext> {
     const ctx: ProjectContext = { workspaceName: this.host.workspaceName, tree: await renderTree(this.host, this.opts.treeMaxEntries) };
+    ctx.env = { runtime: await (this.opts.runtime ?? runtimeInfo)(), scripts: this.opts.scriptLanguage ?? "python" };
     const folders = this.host.folders;
     if (folders.length > 1) {
       ctx.roots = folders;

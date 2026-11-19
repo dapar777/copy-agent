@@ -15,11 +15,11 @@ postavený znovu kolem Copilota v Teams; co se liší, je v [DESIGN.md](DESIGN.m
 
 ## Instalace
 
-1. Stáhněte `copy-agent-0.2.1.vsix` a `install.bat` do jedné složky (nebo naklonujte repo).
+1. Stáhněte `copy-agent-0.2.2.vsix` a `install.bat` do jedné složky (nebo naklonujte repo).
 2. Poklepejte na `install.bat`. Skript najde VS Code (potřeba 1.106 nebo novější kvůli panelu v pravém postranním panelu), nainstaluje balíček a ověří, že je vidět.
 3. Restartujte VS Code (nebo `Developer: Reload Window`).
 
-Ručně: `code --install-extension copy-agent-0.2.1.vsix --force`, nebo Extensions › „…“ › *Install from VSIX…*.
+Ručně: `code --install-extension copy-agent-0.2.2.vsix --force`, nebo Extensions › „…“ › *Install from VSIX…*.
 
 Potom si založte agenta v Copilotu podle [copilot-agent/NAVOD.md](copilot-agent/NAVOD.md): instrukce
 pro něj dostanete do schránky příkazem **Copy Agent: Zkopírovat instrukce pro agenta v Copilotu**
@@ -105,6 +105,11 @@ Když provádění akcí stojí na schválení příkazu, stavová karta zežlou
   ji zobrazí v panelu bez kola s modelem. Seznam skillů se po změně načte sám.
   Skill, který úkol potřebuje a uživatel ho nespustil přes `/název`, si model umí vyžádat sám
   akcí `<skill name="…"/>`: dostane jeho pokyny a v další odpovědi podle nich pokračuje.
+- **Skripty v Pythonu** (`copyAgent.scripts.language`, výchozí `python`): když má model něco udělat
+  skriptem, navrhnout automatizaci nebo dát skript ke skillu, píše ho v Pythonu jen se standardní
+  knihovnou, ne v PowerShellu. V promptu se k tomu dozví, že `<run>` na Windows pouští `cmd.exe`, a jestli
+  je tu Python a Node.js (a kterým příkazem se Python spouští: `python`, `py -3`, `python3`). Když zvolený
+  jazyk chybí, dostane náhradní. Jde zvolit i `node`, `powershell`, `bash`, nebo `auto` (volba na modelu).
 - **Popisy změn rovnou od modelu** (`copyAgent.review.describeChanges`, výchozí vypnuto): model za každou
   změnu souboru připíše `<change title="…" risk="…" step="…">proč</change>`. Copy Agent z popisů složí
   plán revize pro Review změn (kusy s názvem, popisem a rizikem, kroky podle `step`), bez dalšího kola

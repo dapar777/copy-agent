@@ -238,7 +238,7 @@ export const TOOLS: ToolDef[] = [
       { name: "scope", required: false, doc: "project (default) or global (every project)" },
       { name: "title", required: true, doc: "short title shown to the user" },
       { name: "update", required: false, doc: 'modify an existing item: skill name, "rule N" or a hook match glob; the body is the complete replacement' },
-      { name: "lang", required: false, doc: 'with kind="script": python | node | bash | powershell | cmd (file extension)' },
+      { name: "lang", required: false, doc: 'with kind="script": the script language named under Environment (python unless told otherwise; also node | bash | powershell | cmd); it sets the file extension' },
       { name: "file", required: false, doc: 'with kind="script": file name, e.g. "release.py"' },
     ],
     bodyDoc:

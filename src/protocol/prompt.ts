@@ -62,6 +62,8 @@ export interface ProjectContext {
   /** celá codebase přiložená k tomuto promptu jako soubor */
   initialBundle?: { file: string; files: number; chars: number; skipped: number };
   roots?: { name: string; path: string }[];
+  /** čím jde na tomto počítači pouštět skripty a v čem je má model psát */
+  env?: { runtime: RuntimeInfo; scripts: ScriptLanguage };
   existing?: {
     hooks?: string[];
     allowPatterns?: string[];
@@ -70,6 +72,18 @@ export interface ProjectContext {
     settings?: Record<string, unknown>;
     skillBodies?: { name: string; body: string }[];
   };
+}
+
+/** Jazyk, ve kterém má model psát skripty; `auto` nechává volbu na něm. */
+export type ScriptLanguage = "python" | "node" | "powershell" | "bash" | "auto";
+
+export interface RuntimeInfo {
+  /** process.platform */
+  platform: string;
+  /** příkaz, kterým jde spustit Python 3 (`python`, `py -3`, `python3`), a jeho verze */
+  python?: { command: string; version: string };
+  /** verze Node.js, pokud je v PATH */
+  node?: string;
 }
 
 export interface SuggestionHistory {
@@ -251,8 +265,40 @@ function extraInstructions(ctx: ProjectContext): string[] {
   return parts;
 }
 
+/**
+ * Prostředí a jazyk skriptů. Bez toho model na Windows píše skripty v PowerShellu, i když je tu Python:
+ * neví, jaký shell `<run>` používá, ani co je nainstalované. Když zvolený jazyk chybí, dostane náhradní.
+ */
+export function environmentSection(env: RuntimeInfo, scripts: ScriptLanguage = "python"): string[] {
+  const win = env.platform === "win32";
+  const facts = [`${win ? "Windows" : env.platform === "darwin" ? "macOS" : "Linux"}; <run> executes through ${win ? "cmd.exe (not PowerShell)" : "sh"}.`];
+  facts.push(env.python ? `Python ${env.python.version} is installed (run it as \`${env.python.command}\`).` : "Python is NOT installed.");
+  facts.push(env.node ? `Node.js ${env.node} is installed.` : "Node.js is NOT installed.");
+  const lines = ["## Environment", "", facts.join(" ")];
+  if (scripts === "auto") return [...lines, ""];
+
+  const shell: ScriptLanguage = win ? "powershell" : "bash";
+  const available = (l: ScriptLanguage) => (l === "python" ? !!env.python : l === "node" ? !!env.node : l === "powershell" ? win : !win);
+  const use = [scripts, "python", "node", shell].find((l) => available(l as ScriptLanguage)) as ScriptLanguage;
+  const how: Record<string, string> = {
+    python: `Python (standard library only, files read and written as UTF-8), run with \`${env.python?.command ?? "python"} <file>.py\``,
+    node: "Node.js (built-in modules only, no npm packages), run with `node <file>.js`",
+    powershell: "PowerShell, run with `powershell -ExecutionPolicy Bypass -File <file>.ps1`",
+    bash: "Bash, run with `bash <file>.sh`",
+  };
+  const names: Record<string, string> = { python: "Python", node: "Node.js", powershell: "PowerShell", bash: "Bash" };
+  const missing = use === scripts ? "" : ` (${names[scripts]} was preferred but is not available here)`;
+  const others = win && use !== "powershell" ? "Do not write PowerShell (.ps1) or batch (.cmd/.bat) scripts; use another language" : "Use another language";
+  lines.push(
+    `SCRIPTS: whenever the task, a skill you create or a <suggest kind="script"> needs a script file, write it in ${how[use]}${missing}. ${others} only when the user asks for it or the project already keeps scripts for the same job in it. One-off commands in <run> are not scripts and stay plain shell commands.`,
+    "",
+  );
+  return lines;
+}
+
 export function buildContext(ctx: ProjectContext): string {
   const parts: string[] = [];
+  if (ctx.env) parts.push(...environmentSection(ctx.env.runtime, ctx.env.scripts));
   if (ctx.roots && ctx.roots.length > 1) {
     parts.push(
       "## Workspace folders",
@@ -535,6 +581,7 @@ export function buildSuggestPrompt(sessionId: string, turn: number, transcript: 
     "",
     'AUTOMATION: find work done BY HAND that will repeat (command sequences, checks before a commit or release, file transformations, repeated edits of the same shape) and propose <suggest kind="script" lang="…" file="name.ext" title="…"> whose body is the COMPLETE source of a script doing the whole job in one run (real code, arguments handled, non-zero exit on failure, usage comment at the top). It is saved to .copy-agent/scripts/ and run with <run>.',
     "",
+    ...(ctx.env ? environmentSection(ctx.env.runtime, ctx.env.scripts) : []),
     'Check "Already configured" first: never propose what exists or was rejected; prefer improving an existing item with update="…". At most 10 suggestions, each concrete and justified by the history (say which turn motivates it). If nothing is worth suggesting, say so in <done>.',
     "",
     `Session: ${sessionId}, turn ${turn}. ${replyReminder(turn, { language: opts.language, session: sessionId })}`,

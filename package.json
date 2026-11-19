@@ -2,7 +2,7 @@
   "name": "copy-agent",
   "displayName": "Copy Agent",
   "description": "Kódovací agent pro VS Code, který s LLM mluví přes schránku: prompt → chat (Copilot v Teams, claude.ai, ChatGPT…) → odpověď → akce. Bez API klíče.",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "publisher": "dapar",
   "license": "MIT",
   "engines": {
@@ -391,6 +391,19 @@
           "type": "boolean",
           "default": false,
           "description": "Model ke každé změně souboru rovnou připíše popis pro review (název, proč, riziko, krok plánu). Review změn je pak ukáže jako plán revize s popisy; bez toho se změny procházejí po blocích diffu bez popisů. Popisy prodlužují odpověď modelu."
+        },
+        "copyAgent.scripts.language": {
+          "type": "string",
+          "enum": ["python", "node", "powershell", "bash", "auto"],
+          "enumDescriptions": [
+            "Python jen se standardní knihovnou (výchozí)",
+            "Node.js jen s vestavěnými moduly",
+            "PowerShell",
+            "Bash",
+            "Volbu nechat na modelu"
+          ],
+          "default": "python",
+          "description": "V čem má agent psát skripty: pro úkol, pro skripty skillů i pro návrhy automatizace. Model se v promptu dozví, jaký shell příkazy pouští a jestli je tu Python a Node.js; když zvolený jazyk nainstalovaný není, použije náhradní. Jednorázové příkazy v <run> se tím nemění."
         },
         "copyAgent.review.requireApproval": {
           "type": "boolean",
