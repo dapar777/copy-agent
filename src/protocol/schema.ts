@@ -206,6 +206,18 @@ export const TOOLS: ToolDef[] = [
     example: "<plan>\n- [x] Prozkoumat validace\n- [ ] Přidat isValidEmail\n  - [ ] utils/email.ts\n  - [ ] testy\n</plan>",
   },
   {
+    name: "skill",
+    hasBody: false,
+    readOnly: true,
+    attrs: [
+      { name: "name", required: true, doc: "name from the list of available skills, without the slash" },
+      { name: "args", required: false, doc: "what the user would write after /name (options, scope)" },
+    ],
+    doc: "Get the instructions of an available skill when the task calls for it and they are not in the task yet. Follow them in your next reply.",
+    short: "get the instructions of a listed skill that the task needs",
+    example: '<skill name="review" args="src/auth.ts"/>',
+  },
+  {
     name: "change",
     hasBody: true,
     attrs: [

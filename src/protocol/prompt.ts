@@ -287,7 +287,7 @@ export function buildContext(ctx: ProjectContext): string {
   if (ctx.skills?.length) {
     parts.push("## Available skills (the user invokes them with /name; their instructions are included in the task when used)", "");
     for (const s of ctx.skills) parts.push(`- /${s.name}${s.scope ? ` (${s.scope})` : ""}: ${s.description}`);
-    parts.push("");
+    parts.push('When the task calls for one of them and its instructions are not in the task, get them with <skill name="…"/> (add args="…" for what would follow /name) and follow them in your next reply.', "");
   }
   return parts.join("\n");
 }
@@ -355,7 +355,7 @@ export function renderResult(r: ActionResult, opts: PromptOptions): string {
   if (!r.output?.trim()) return `${head}/>`;
   const body = r.output.replace(/\r\n/g, "\n");
   // obsah souboru se nikdy neusekává uprostřed (rozdělí se na části promptu); výstup příkazu ano
-  const text = r.tool === "read" || r.tool === "bundle" ? body : r.tool === "run" && r.status === "ok" ? compactOkOutput(body, r.fullOutputPath) : truncate(body, opts.resultMaxChars, r.fullOutputPath).text;
+  const text = r.tool === "read" || r.tool === "bundle" || r.tool === "skill" ? body : r.tool === "run" && r.status === "ok" ? compactOkOutput(body, r.fullOutputPath) : truncate(body, opts.resultMaxChars, r.fullOutputPath).text;
   return `${head}>\n${text}\n</result>`;
 }
 

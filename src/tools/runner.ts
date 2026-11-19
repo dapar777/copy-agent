@@ -25,6 +25,12 @@ export interface ChangeListener {
   onNote?(note: ChangeNote): void;
 }
 
+/** Skill, jehož pokyny si model může vyžádat akcí <skill>. */
+export interface SkillInfo {
+  name: string;
+  body?: string;
+}
+
 /** Poslední změna souboru v bloku: k ní se váže následující <change>. */
 interface LastChange {
   path: string;
@@ -89,6 +95,8 @@ export class ToolRunner {
     private readonly resultMaxChars: number,
     private readonly listener?: ChangeListener,
     private readonly bundleOptions: BundleOptions = {},
+    /** dostupné skilly; čtou se až při akci, aby platily i právě vytvořené */
+    private readonly skills?: () => SkillInfo[],
   ) {}
 
   private lastChange: LastChange | undefined;
@@ -148,7 +156,7 @@ export class ToolRunner {
     if (!r) return undefined;
     if (r.meta?.duration === undefined && Date.now() - started > 1500) r.meta = { ...r.meta, duration: ((Date.now() - started) / 1000).toFixed(1) + "s" };
     const saveAbove = a.tool === "run" && r.status === "ok" ? Math.min(this.resultMaxChars, OK_RUN_OUTPUT_MAX) : this.resultMaxChars;
-    if (r.output && r.output.length > saveAbove && a.tool !== "read" && a.tool !== "bundle") r.fullOutputPath = await this.saveFullOutput(turn, a, r.output);
+    if (r.output && r.output.length > saveAbove && a.tool !== "read" && a.tool !== "bundle" && a.tool !== "skill") r.fullOutputPath = await this.saveFullOutput(turn, a, r.output);
     this.host.log(`${a.tool} ${a.attrs.path ?? a.attrs.pattern ?? a.attrs.title ?? a.attrs.from ?? ""} → ${r.status}${r.meta ? " " + JSON.stringify(r.meta) : ""}`);
     return r;
   }
@@ -184,6 +192,8 @@ export class ToolRunner {
           return await this.plan(a, outcome);
         case "suggest":
           return this.suggest(a, outcome);
+        case "skill":
+          return this.skill(a);
         case "change": {
           // Popis patří ke změně těsně před ním; bez ní není k čemu ho přiřadit.
           const c = this.lastChange;
@@ -247,6 +257,27 @@ export class ToolRunner {
     outcome.changedFiles = true;
     if (!outcome.changedPaths.includes(change.path)) outcome.changedPaths.push(change.path);
     outcome.changes.push(change);
+  }
+
+  /**
+   * Model si vyžádal pokyny skillu (uživatel ho nespustil přes /název, ale úkol ho potřebuje).
+   * Vrací celé znění, stejně jako by přišlo se zadáním.
+   */
+  private skill(a: Action): ActionResult {
+    const all = this.skills?.() ?? [];
+    const name = (a.attrs.name ?? "").trim().replace(/^\//, "").toLowerCase();
+    const found = all.find((s) => s.name.toLowerCase() === name);
+    if (!found?.body?.trim()) {
+      const names = all.filter((s) => s.body?.trim()).map((s) => "/" + s.name);
+      return { tool: "skill", attrs: a.attrs, status: "error", output: `Unknown skill "${a.attrs.name ?? ""}". ${names.length ? `Available: ${names.join(", ")}.` : "No skills are available."}` };
+    }
+    const args = (a.attrs.args ?? "").trim();
+    return {
+      tool: "skill",
+      attrs: a.attrs,
+      status: "ok",
+      output: `Instructions of the skill /${found.name}. Follow them now, as if the user had written: /${found.name}${args ? " " + args : ""}\n\n${found.body.trim()}`,
+    };
   }
 
   private async write(a: Action, turn: number, outcome: RunOutcome): Promise<ActionResult> {

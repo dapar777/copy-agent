@@ -2,7 +2,7 @@
   "name": "copy-agent",
   "displayName": "Copy Agent",
   "description": "Kódovací agent pro VS Code, který s LLM mluví přes schránku: prompt → chat (Copilot v Teams, claude.ai, ChatGPT…) → odpověď → akce. Bez API klíče.",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "publisher": "dapar",
   "license": "MIT",
   "engines": {

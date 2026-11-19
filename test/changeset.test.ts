@@ -139,4 +139,28 @@ describe("sada změn pro Review změn", () => {
     expect(instructions).not.toContain("CHANGE NOTES are ON:");
     expect(instructions.length).toBeLessThanOrEqual(8000);
   });
+
+  it("model si umí vyžádat pokyny skillu akcí <skill>, i když ji napíše jako párový tag", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "copy-agent-skill-"));
+    const host = new NodeHost(dir, { autoConfirm: true, log: () => undefined });
+    const skills = [{ name: "review-plan", body: "Prepare the review data.\n\n## Scripts shipped with this skill\n- `python review_data.py`\n" + "x".repeat(9000) }, { name: "prazdny" }];
+    const engine = new TurnEngine(host, { ...DEFAULT_OPTIONS, treeMaxEntries: 50, reviewBeforeDone: "off", skills: () => skills });
+    const session = createSession("udělej review commitů NIP-1");
+    const parsed = engine.parse('<copy turn="1">\n<skill name="review-plan" args="--review --message NIP-1"/>\n<skill name="/Review-Plan">--commits r12</skill>\n<skill name="neni"/>\n<status>čtu pokyny</status>\n</copy>');
+    expect(parsed.errors).toEqual([]);
+    expect(parsed.actions.map((a) => [a.tool, a.attrs.name, a.attrs.args])).toEqual([["skill", "review-plan", "--review --message NIP-1"], ["skill", "/Review-Plan", "--commits r12"], ["skill", "neni", undefined], ["status", undefined, undefined]]);
+    const step = await engine.execute(session, parsed, 100);
+    expect(step.kind).toBe("next");
+    if (step.kind === "next") {
+      const [a, b, c] = step.record.results;
+      expect(a.status).toBe("ok");
+      expect(a.output).toContain("Instructions of the skill /review-plan. Follow them now, as if the user had written: /review-plan --review --message NIP-1");
+      expect(b.output).toContain("as if the user had written: /review-plan --commits r12");
+      expect(c).toMatchObject({ status: "error", output: 'Unknown skill "neni". Available: /review-plan.' });
+      // pokyny jdou modelu celé, nezkrácené jako výstup příkazu
+      expect(step.prompt).toContain("## Scripts shipped with this skill");
+      expect(step.prompt).toContain("x".repeat(9000));
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
 });

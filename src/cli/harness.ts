@@ -43,6 +43,7 @@ async function main(): Promise<void> {
     treeMaxEntries: 120,
     autoContext: !rest.includes("--no-auto"),
     bundleInline: false,
+    skills: () => loadSkills(rootAbs, path.join(__dirname, "..", "skills")),
   });
 
   const load = async (): Promise<SessionData> => JSON.parse(await host.readFile(STATE)) as SessionData;

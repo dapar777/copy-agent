@@ -23,7 +23,7 @@ import { toolBundle } from "../tools/bundle";
 import { collectAutoContext, renderAutoContext } from "../tools/context";
 import { collectDiagnosticsSettled } from "../tools/diagnostics";
 import { renderTree } from "../tools/fs";
-import { ChangeListener, looksLikePlaceholder, PLAN_FILE, RunContext, RunOutcome, ToolRunner } from "../tools/runner";
+import { SkillInfo, ChangeListener, looksLikePlaceholder, PLAN_FILE, RunContext, RunOutcome, ToolRunner } from "../tools/runner";
 import { SessionData, Suggestion, TurnRecord } from "./SessionData";
 
 /** Projektová pravidla chování agenta (jedno na řádek). */
@@ -67,6 +67,8 @@ export type StepResult =
 
 export interface EngineOptions extends PromptOptions {
   treeMaxEntries: number;
+  /** dostupné skilly pro akci <skill> */
+  skills?: () => SkillInfo[];
   /** automatický kontext k úvodnímu promptu */
   autoContext?: boolean;
   autoContextMaxChars?: number;
@@ -96,7 +98,7 @@ export class TurnEngine {
     private readonly opts: EngineOptions,
     listener?: ChangeListener,
   ) {
-    this.runner = new ToolRunner(host, opts.resultMaxChars, listener, { inline: opts.bundleInline ?? true });
+    this.runner = new ToolRunner(host, opts.resultMaxChars, listener, { inline: opts.bundleInline ?? true }, opts.skills);
   }
 
   /** Před novým úkolem odloží plán předchozího sezení (hotový smaže, rozpracovaný archivuje). */

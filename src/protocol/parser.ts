@@ -133,6 +133,16 @@ function scanBlock(src: string, start: number): Scan {
       }
       action.body = trimBody(src.slice(bodyStart, end));
       tagRe.lastIndex = end + endMarker.length;
+    } else if (!selfClose) {
+      // Akce bez těla napsaná jako párový tag (<skill name="x">--review</skill>): krátký text mezi tagy
+      // bere jako args, uzavírací tag se přeskočí.
+      const after = m.index + full.length;
+      const end = src.indexOf(`</${name}>`, after);
+      const inner = end < 0 ? "" : src.slice(after, end);
+      if (end >= 0 && inner.length <= 400 && !inner.includes("<")) {
+        if (name === "skill" && !attrs.args && inner.trim()) attrs.args = inner.trim();
+        tagRe.lastIndex = end + name.length + 3;
+      }
     }
     if (validate(action, out)) out.actions.push(action);
   }

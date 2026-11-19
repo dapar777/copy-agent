@@ -796,6 +796,7 @@ export class Controller implements vscode.Disposable {
         treeMaxEntries: cfg("prompt.treeMaxEntries", 120),
         planAuto: cfg("plan.auto", true),
         describeChanges: cfg<boolean>("review.describeChanges", false),
+        skills: () => this.skills,
         continuousSuggest: cfg("suggest.continuous", false),
         directDialog: cfg("ask.direct", true),
         bundleUsage: cfg<BundleUsage>("bundle.usage", "encourage"),
