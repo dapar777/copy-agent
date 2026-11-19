@@ -15,11 +15,11 @@ postavený znovu kolem Copilota v Teams; co se liší, je v [DESIGN.md](DESIGN.m
 
 ## Instalace
 
-1. Stáhněte `copy-agent-0.3.1.vsix` a `install.bat` do jedné složky (nebo naklonujte repo).
+1. Stáhněte `copy-agent-0.4.0.vsix` a `install.bat` do jedné složky (nebo naklonujte repo).
 2. Poklepejte na `install.bat`. Skript najde VS Code (potřeba 1.106 nebo novější kvůli panelu v pravém postranním panelu), nainstaluje balíček a ověří, že je vidět.
 3. Restartujte VS Code (nebo `Developer: Reload Window`).
 
-Ručně: `code --install-extension copy-agent-0.3.1.vsix --force`, nebo Extensions › „…“ › *Install from VSIX…*.
+Ručně: `code --install-extension copy-agent-0.4.0.vsix --force`, nebo Extensions › „…“ › *Install from VSIX…*.
 
 Potom si založte agenta v Copilotu podle [copilot-agent/NAVOD.md](copilot-agent/NAVOD.md): instrukce
 pro něj dostanete do schránky příkazem **Copy Agent: Zkopírovat instrukce pro agenta v Copilotu**
@@ -70,6 +70,27 @@ Když provádění akcí stojí na schválení příkazu, stavová karta zežlou
   (dokument v chatu se zachrání do souboru, zmíněné soubory se přečtou), dutý `<write>`.
 - **Kontrola po zápisu.** Každý zapsaný soubor se zkontroluje na zbytky protokolu a syntaxi (JSON,
   Python, JavaScript, TypeScript); neplatný soubor je neúspěšná akce a `<done>` neprojde.
+- **Index workspace.** Tabulka souborů, otisk obsahu každého textového souboru a jeho definice
+  (procedury, funkce, balíky, třídy, metody) se drží v paměti. Výpisy (`ls`, `glob`, strom projektu),
+  hledání (`grep`), výběr kontextu k úkolu a svazky tak nečtou disk při každém dotazu: hledání přečte jen
+  soubory, které hledaný text podle otisku vůbec mohou obsahovat, a jednou přečtený obsah zůstává
+  v paměti, dokud se soubor nezmění. Hledání přitom prochází všechny soubory (dřív jen prvních 5 000).
+  Index se staví na pozadí po startu, změny mu hlásí sledování souborů VS Code a vlastní zápisy agenta,
+  po příkazu z `<run>` se disk ověří na pozadí. Ukládá se do úložiště rozšíření, takže po restartu se
+  čtou jen změněné soubory. Vynechává `.svn`, `.git`, `node_modules`, `dist`, `build`, `bin`, `obj`…,
+  položky z `.gitignore` a `files.exclude`. Stav: `/index`; změření na vašem workspace s indexem a bez:
+  `/bench`; přestavění: příkaz „Copy Agent: Přestavět index workspace“. Vypnout: `copyAgent.index.enabled`.
+- **Vestavěné nástroje nad indexem** (`<call>`, bez spouštění skriptu, odpovídají hned): `symbols` (kde je
+  co definováno, podle části jména), `code` (celé tělo procedury, funkce nebo třídy podle jména, bez
+  znalosti souboru), `usages` (kde se identifikátor používá, s definicí, ve které řádek leží), `outline`
+  (struktura souboru nebo složky), `files` (soubory podle částí názvu, s velikostí a časem změny).
+  Model je vidí v seznamu Tools; vypnout: `copyAgent.tools.builtin`.
+- **Méně čekání na shell.** PowerShell z `<run>` dostane `-NoProfile -NonInteractive` (rychlejší start;
+  `copyAgent.run.powershellNoProfile`). Model se v promptu dozví, že hledání, výpisy a čtení mají jít
+  přes akce a nástroje agenta, ne přes shell, a že spuštění PowerShellu stojí pokaždé čas; když přesto
+  hledá přes shell (`Select-String`, `findstr`, `Get-ChildItem`, `type`…), dostane u výsledku radu, čím to
+  příště udělat. Po každém kole, které trvalo znatelně, je v panelu a v logu řádek „Akce trvaly 4,3 s:
+  run 2× 3,8 s, grep 2× 0,1 s. Nejdéle: …“, takže je vidět, kde se čas ztrácí.
 - **Rychlé provádění.** Čtecí akce (read, grep, ls, glob, bundle) běží souběžně; grep čte soubory
   v dávkách; seznam souborů je v cache; text jde do schránky okamžitě, detekce vložení (Windows) běží
   vedle a nezdržuje.
@@ -154,7 +175,7 @@ Když provádění akcí stojí na schválení příkazu, stavová karta zežlou
 | Copy Agent: Projít změny, Přijmout / Zamítnout všechny změny | |
 
 Ovládací příkazy v panelu: `/plan`, `/suggest`, `/auto`, `/resend`, `/undo`, `/stop`, `/new`, `/status`,
-`/skills`, `/tools`, `/instructions`, `/help`.
+`/skills`, `/tools`, `/index`, `/bench`, `/instructions`, `/help`.
 
 ## Nastavení
 
@@ -174,6 +195,8 @@ Tlačítko ⚙ v panelu, nebo `Ctrl+,` a hledat `copyAgent`. Nejdůležitější
   další kolo.
 - `copyAgent.run.autoAllow`, `copyAgent.run.allowPatterns`, `copyAgent.run.deny`, `copyAgent.run.approval`.
 - `copyAgent.protectedPaths`, `copyAgent.checkpoint.git`, `copyAgent.files.defaultEncoding`.
+- `copyAgent.index.enabled` (true), `copyAgent.index.cacheMb` (96), `copyAgent.index.exclude` – index workspace;
+  `copyAgent.tools.builtin` (true) – vestavěné nástroje nad ním; `copyAgent.run.powershellNoProfile` (true).
 - `copyAgent.tools.enabled` (true) – nástroje pro `<call>`; `copyAgent.scripts.language` (`python`) – v čem model píše skripty.
 
 Instrukce pro projekt (příkazy, konvence) patří do `AGENTS.md` (nebo `COPY-AGENT.md`) v kořeni

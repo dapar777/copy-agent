@@ -18,6 +18,8 @@ import { addHook, loadHooks, loadProjectHooks, saveProjectHooks } from "../skill
 import { loadSkills, saveScript, saveSkill } from "../skills/Skills";
 import { BUILTIN_TOOLS } from "../index/builtin";
 import type { IndexService } from "../index/IndexService";
+import type { Host } from "../host/Host";
+import { toolGrep } from "../tools/grep";
 import { renderRefs, resolveRefs } from "../tools/refs";
 import { runtimeInfo } from "../tools/runtime";
 import { CallRecord, CallTools, callInput, invokeTool, loadScriptTools, parseManifest, parseToolSuggestion, saveToolFiles, ScriptTool, signature, ToolApproval, ToolGate, toolsBase } from "../tools/scripttools";
@@ -25,7 +27,7 @@ import { ChangeListener, PLAN_FILE } from "../tools/runner";
 import { cfg, CONFIG, kb, openDocumentWithEncoding, resolveInWorkspace, tryToRel, workspaceFolders, workspaceRoot } from "../util";
 import { Session } from "./Session";
 import { Suggestion } from "./SessionData";
-import { describeActions, describeResults, Transcript, TranscriptEvent } from "./Transcript";
+import { describeActions, describeResults, describeTimings, Transcript, TranscriptEvent } from "./Transcript";
 import { INSTRUCTION_FILES, RULES_FILE, TurnEngine } from "./TurnEngine";
 
 const HELP = [
@@ -272,6 +274,66 @@ export class Controller implements vscode.Disposable {
     }
   }
 
+  /**
+   * Změří na tomto workspace, jak dlouho trvá výpis souborů a hledání s indexem a bez něj (jako před
+   * zavedením indexu). Výsledek vypíše do panelu; nic nemění.
+   */
+  async benchmark(): Promise<void> {
+    const host = this.host ?? this.newEngine().host;
+    const index = this.indexService?.index;
+    const rows: string[] = [];
+    const time = async (label: string, fn: () => Promise<string>): Promise<void> => {
+      const started = Date.now();
+      let info: string;
+      try {
+        info = await fn();
+      } catch (e) {
+        info = `chyba: ${(e as Error).message}`;
+      }
+      rows.push(`- ${label}: ${Date.now() - started} ms${info ? ` (${info})` : ""}`);
+    };
+    this.pushItem({ kind: "system", text: "Měřím rychlost výpisu souborů a hledání na tomto workspace; u velkého workspace to bez indexu chvíli trvá…" });
+    if (index) {
+      await time("index: ověření disku (průchod všech souborů)", async () => {
+        index.markStale();
+        await index.ensureFresh();
+        return `${index.stats().files} souborů`;
+      });
+      await time("index: dočtení obsahu souborů", async () => {
+        const done = await index.whenDeep(15 * 60_000);
+        const s = index.stats();
+        return `${s.indexed} z ${s.files}${done ? "" : ", nedokončeno"}; otisky ${(s.bloomBytes / 1024 / 1024).toFixed(1)} MB, mezipaměť ${(s.cacheBytes / 1024 / 1024).toFixed(0)} MB`;
+      });
+    } else rows.push("- index je vypnutý (copyAgent.index.enabled)");
+    // hledaný text: delší identifikátor ze souboru uprostřed seznamu
+    const all = await host.listFiles("**/*", 500_000);
+    let word = "";
+    for (let i = Math.floor(all.length / 2); i < all.length && !word; i++) {
+      if (!/\.(sql|pk[sb]|pls|plb|ts|js|py|java|cs|xml|txt|md)$/i.test(all[i])) continue;
+      try {
+        word = [...(await host.readFile(all[i])).matchAll(/[A-Za-z_][A-Za-z0-9_]{9,30}/g)].map((m) => m[0]).sort((a, b) => b.length - a.length)[0] ?? "";
+      } catch {
+        word = "";
+      }
+    }
+    word ||= "copy_agent_benchmark";
+    const grep = (h: Host, pattern: string) => async () => {
+      const r = await toolGrep(h, { pattern });
+      return `${r.meta?.matches ?? 0} shod, prohledáno ${r.meta?.files ?? 0} souborů`;
+    };
+    await time("výpis všech souborů", async () => `${(await host.listFiles("**/*", 500_000)).length} souborů`);
+    await time(`hledání „${word}“`, grep(host, word));
+    await time(`hledání „${word}“ podruhé`, grep(host, word));
+    await time("hledání regulárním výrazem bez pevného textu", grep(host, "[A-Z]{4}_[0-9]{5}\\b"));
+    if (index) {
+      // totéž jako před zavedením indexu: findFiles a čtení souborů z disku (nejvýš prvních 5 000)
+      const plain = Object.create(host, { index: { value: undefined } }) as Host;
+      await time("bez indexu: výpis všech souborů", async () => `${(await plain.listFiles("**/*", 500_000)).length} souborů`);
+      await time(`bez indexu: hledání „${word}“`, grep(plain, word));
+    }
+    this.pushItem({ kind: "system", text: ["Rychlost na tomto workspace:", ...rows].join("\n") });
+  }
+
   private describeTools(): string {
     const tools = this.loadTools();
     if (!tools.length) return "Žádné nástroje. Nový vytvoříte přes /tool-creator <název> <co má vracet> [--local]; složky .copy-agent/tools/ (projekt) a ~/.copy-agent/tools/ (globální).";
@@ -335,6 +397,9 @@ export class Controller implements vscode.Disposable {
           return;
         case "index":
           this.pushItem({ kind: "system", text: this.indexService?.describe() ?? "Index workspace není k dispozici." });
+          return;
+        case "bench":
+          await this.benchmark();
           return;
         case "tools":
           this.reloadTools();
@@ -419,9 +484,7 @@ export class Controller implements vscode.Disposable {
     this.logLine(`▶ Nový úkol${planMode ? " (PLAN)" : ""}: ${task.split("\n")[0]}`);
     const engine = this.newEngine();
     // nový úkol: index si na pozadí ověří disk (pojistka pro změny, které sledování souborů nezachytilo)
-    const index = this.indexService?.index;
-    index?.markStale();
-    void index?.ensureFresh().catch(() => undefined);
+    this.indexService?.index?.refreshInBackground();
     await this.ensureVcsIgnore();
     await engine.archivePlan(previous);
     await this.transcript?.append({ session: s.id, kind: "task", text: task, data: { planMode } });
@@ -910,6 +973,12 @@ export class Controller implements vscode.Disposable {
           if (rec.results.some((r) => ["write", "edit", "move", "delete"].includes(r.tool) && /(^|\/)\.copy-agent\/skills\//.test(String(r.attrs.path ?? r.attrs.to ?? r.attrs.from ?? "")))) this.reloadSkills();
           if (rec.results.some((r) => ["write", "edit", "move", "delete"].includes(r.tool) && /(^|\/)\.copy-agent\/tools\//.test(String(r.attrs.path ?? r.attrs.to ?? r.attrs.from ?? "")))) this.reloadTools();
           await this.transcript?.append({ session: s.id, kind: "results", turn: rec.turn, text: describeResults(rec.results) });
+          // kde se kolo zdrželo (jen když akce trvaly znatelně): viditelné v panelu i v logu
+          const timing = describeTimings(rec);
+          if (timing) {
+            this.pushItem({ kind: "info", turn: rec.turn, text: timing, data: { icon: "clock" } });
+            this.logLine(`⏱ kolo ${rec.turn}: ${timing}`);
+          }
           if (s.plan && rec.actions.some((a) => a.tool === "plan")) {
             this.pushItem({ kind: "plan", turn: rec.turn, text: s.plan });
             await this.transcript?.append({ session: s.id, kind: "plan", turn: rec.turn, text: s.plan });

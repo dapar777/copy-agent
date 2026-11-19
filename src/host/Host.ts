@@ -23,6 +23,8 @@ export interface HostPolicy {
   allowPatterns?: string[];
   deny: string[];
   protectedPaths: string[];
+  /** PowerShell spouštěný z <run> dostane -NoProfile -NonInteractive (rychlejší start); výchozí ano */
+  powershellNoProfile?: boolean;
 }
 
 export interface Host {

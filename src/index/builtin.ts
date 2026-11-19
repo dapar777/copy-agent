@@ -256,8 +256,8 @@ export const BUILTIN_TOOLS: ScriptTool[] = [
     "numbered source lines per definition, headed `### file:from-to (kind name)`",
     {
       name: { type: "string", description: 'exact name; "pkg.proc" or "Class.method" when the bare name is ambiguous' },
-      kind: { type: "string", description: "optional kind to tell apart e.g. package and package body" },
-      path: { type: "string", description: "optional folder, file or glob to look in" },
+      kind: { type: "string" },
+      path: { type: "string" },
       max_lines: { type: "integer", default: 250, minimum: 10, maximum: 2000 },
     },
     ["name"],
@@ -269,8 +269,8 @@ export const BUILTIN_TOOLS: ScriptTool[] = [
     "Where an identifier is USED across the workspace (whole word, case-insensitive): every line with it, with the definition it sits in. For callers of a procedure, readers of a column, uses of a constant",
     "`N occurrences in M files`, then lines `file:line: [in container.name] text`",
     {
-      name: { type: "string", description: "the identifier, exactly" },
-      path: { type: "string", description: "optional folder, file or glob to look in" },
+      name: { type: "string" },
+      path: { type: "string" },
       limit: { type: "integer", default: 80, minimum: 1, maximum: 400 },
     },
     ["name"],
@@ -283,7 +283,7 @@ export const BUILTIN_TOOLS: ScriptTool[] = [
     "per file `path (N lines)` and lines `Lnn: declaration`",
     {
       path: { type: "string", description: "file, folder or glob" },
-      limit: { type: "integer", default: 30, minimum: 1, maximum: 200, description: "at most this many files" },
+      limit: { type: "integer", default: 30, minimum: 1, maximum: 200 },
     },
     ["path"],
     [],

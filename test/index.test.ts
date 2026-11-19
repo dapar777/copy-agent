@@ -413,3 +413,26 @@ describe("checks after writing", () => {
     expect(by["5:write:data.json"].output).toMatch(/JSON syntax/);
   });
 });
+
+describe("index freshness with a file watcher", () => {
+  it("waits for reported changes after a command instead of walking the disk, and re-checks in the background", async () => {
+    const dir = tmp("ca-settle-");
+    write(dir, "a.sql", "create table t_a (id number);\n");
+    const index = new WorkspaceIndex({ roots: [{ name: "ws", fsPath: dir }] });
+    await index.whenDeep();
+    // příkaz vytvořil soubor; událost o něm dorazí až za chvíli
+    write(dir, "b.sql", "create table t_b (id number);\n");
+    index.settle(150);
+    setTimeout(() => index.touch(path.join(dir, "b.sql")), 60);
+    const started = Date.now();
+    expect(await index.list()).toEqual(["a.sql", "b.sql"]);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(100);
+    // změna, kterou nikdo neohlásil: najde ji průchod na pozadí, dotazy na něj nečekají
+    write(dir, "c.sql", "create table t_c (id number);\n");
+    expect(await index.list()).toEqual(["a.sql", "b.sql"]);
+    index.refreshInBackground();
+    await new Promise((r) => setTimeout(r, 100));
+    expect(await index.list()).toEqual(["a.sql", "b.sql", "c.sql"]);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});

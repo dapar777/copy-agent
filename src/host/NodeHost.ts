@@ -154,6 +154,11 @@ export class NodeHost implements Host {
     return "";
   }
 
+  /** Bez editoru není na co čekat. */
+  async diagnosticsSettled(): Promise<string> {
+    return "";
+  }
+
   screenshot(rel: string, opts: { window?: string }): Promise<{ width: number; height: number; window?: string }> {
     return captureScreenshot(this.abs(rel), opts);
   }

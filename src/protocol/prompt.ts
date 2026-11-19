@@ -307,6 +307,9 @@ export function environmentSection(env: RuntimeInfo, scripts: ScriptLanguage = "
   facts.push(env.python ? `Python ${env.python.version} is installed (run it as \`${env.python.command}\`).` : "Python is NOT installed.");
   facts.push(env.node ? `Node.js ${env.node} is installed.` : "Node.js is NOT installed.");
   const lines = ["## Environment", "", facts.join(" ")];
+  lines.push(
+    `FAST PATHS: the workspace is indexed, so the agent's own actions answer instantly and need no approval: <grep> (search), <glob>/<ls> (files), <read lines="A-B">, <bundle>, and the tools listed under "Tools" (where something is defined, its source, where it is used). Never do the same through <run> (${win ? "Select-String, findstr, Get-ChildItem, dir /s, Get-Content, type" : "grep, find, cat, ls -R"}): a shell command is slower, may wait for the user's approval and its output is cut.${win ? " Starting PowerShell costs about a second every time: when a shell is really needed, put all the steps into ONE <run> or one script, not several." : " When a shell is really needed, put the steps into ONE <run>."}`,
+  );
   if (scripts === "auto") return [...lines, ""];
 
   const shell: ScriptLanguage = win ? "powershell" : "bash";

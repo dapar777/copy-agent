@@ -95,12 +95,59 @@ src/
 ├── clipboard/              ClipboardBridge, ClipboardOwner (detekce vložení), FileReplyWatcher
 ├── review/                 ReviewManager (baseline, hunky, CodeLens, dekorace, sada pro Review změn), changeset (čistá logika sady a popisů)
 ├── safety/                 Policy, Approvals, Checkpoint
+├── index/                  WorkspaceIndex (tabulka souborů, otisky, symboly, mezipaměť), tokens, symbols, builtin (vestavěné nástroje), IndexService (VS Code)
 ├── skills/                 Skills (+ skripty), Hooks, GlobalConfig (~/.copy-agent)
 ├── ui/                     SidebarView (webview)
 └── cli/                    harness (headless), gen-instructions (instrukce pro Copilot agenta)
 ```
 
 Žádné runtime závislosti; jen VS Code API a Node. Balení přes esbuild, testy vitest (`test/`).
+
+## Rychlost: index workspace
+
+Cíl: akce na straně VS Code nemají být tím, na co se čeká. Měření na 20 002 souborech (155 MB textu,
+Linux, teplá disková cache; `0.3.1` → s indexem):
+
+| Akce | dřív | s indexem |
+|---|---|---|
+| výpis všech souborů, `glob`, `ls` | 400–490 ms | 5–11 ms |
+| `grep` vzácného identifikátoru | 850–1000 ms, jen prvních 5 000 souborů | 14–22 ms, všech 20 002 |
+| `grep` výrazem bez pevného textu | 716 ms za 5 000 souborů | 1 735 ms za 20 002 souborů |
+| blok: 6× grep, 2× read, glob, ls | 4 331 ms | 361 ms |
+| kontext nového úkolu (strom, výběr souborů) | 613 ms | 120 ms |
+| kontrola 6 zapsaných pythonových souborů | 6 spuštění Pythonu | 1 spuštění |
+
+První sestavení indexu trvalo 5 s (na pozadí), další start s uloženým indexem 0,44 s bez čtení souborů.
+Paměť: otisky 14 MB, mezipaměť obsahu do stropu (výchozí 96 MB), soubor indexu 31 MB. Na Windows
+měřeno není; tam si to změří příkaz `/bench` přímo na workspace uživatele.
+
+- **`src/index/WorkspaceIndex.ts`** (čistý Node): tabulka souborů (velikost, čas změny), u textových
+  souborů otisk a symboly, mezipaměť bajtů souborů (LRU se stropem; při čtení všeho se neuvolňuje to,
+  co bylo použito v tomtéž průchodu). Soubory nad 2 MB a binární se nečtou; text nad 512 tisíc znaků se
+  neprohledává (stejná hranice jako dřív).
+- **Otisk** (`tokens.ts`): Bloomův filtr trojic sousedních znaků v řádcích, po sjednocení velikosti
+  ASCII písmen a nahrazení znaků mimo ASCII jedním zástupným. Z regulárního výrazu se vezmou doslovné
+  kusy, které ve shodě být musí (větve `a|b` zvlášť; skupiny, třídy, nepovinné znaky kus ukončí). Soubor
+  bez některé trojice kusu shodu mít nemůže. Výraz bez použitelného kusu = prohledat vše. Otisk smí říct
+  „možná“ zbytečně, nikdy „ne“ chybně; hlídá to test, který porovnává výstup s hledáním hrubou silou.
+- **Symboly** (`symbols.ts`): definice po řádcích regulárními výrazy podle přípony (PL/SQL: balíky,
+  procedury, funkce, typy, tabulky…; TS/JS/Java/C#/Go/Rust: třídy, metody, funkce; Python; nadpisy
+  Markdownu). Slouží nástrojům `symbols`, `code`, `usages`, `outline`.
+- **Aktuálnost**: `touch(cesta)` od sledování souborů a od vlastních zápisů hostitele; po `<run>` ve
+  VS Code `settle()` (další dotaz počká 300 ms na události) a průchod disku na pozadí; `markStale()`
+  (další dotaz si disk projde sám) u hostitele bez sledování souborů. Neuložené texty z editoru mají
+  přednost před diskem a prohledají se vždy. `<read>`, `<write>` a `<edit>` čtou soubor vždy z disku.
+- **Uložení**: `index.bin` v úložišti rozšíření pro workspace (tabulka, otisky, symboly; obsah ne). Po
+  startu se načte a srovná s diskem podle velikosti a času změny.
+- **`IndexService`** (VS Code): jedna instance pro složky workspace, sledování souborů, nastavení
+  `copyAgent.index.*`, příkazy přestavění a měření.
+- **Další zrychlení v téže změně**: kontrola zapsaných souborů až na konci bloku, každý soubor jednou
+  v konečném stavu, souběžně a Python jedním procesem; čekání na diagnostiku editoru podle událostí
+  (konec 300 ms po poslední změně, 800 ms když se žádný jazykový server neozve, dřív pevných 1 200 ms);
+  git checkpoint jen u bloku, který může něco změnit; změny ke schválení se pro panel nečtou z disku při
+  každém překreslení; `-NoProfile` pro PowerShell; rychlejší rozpoznání kódování (nativní kontrola UTF-8).
+- **Co zůstává pomalé**: hledání výrazem bez pevného textu čte všechno (rychleji než dřív na soubor, ale
+  všech souborů); příkazy v `<run>` trvají, kolik trvají (každé spuštění PowerShellu je nový proces).
 
 ## Nástroje (`<call>`)
 

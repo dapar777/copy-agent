@@ -22,6 +22,9 @@ export interface TurnRecord {
   dialog?: { from: "model" | "user"; text: string }[];
   /** výsledky kola s <ask> ještě nebyly modelu odeslány (uživatel odpověděl v chatu) */
   undelivered?: boolean;
+  /** doba vykonání akcí kola: celkem a po akcích (kde se kolo zdrželo) */
+  execMs?: number;
+  timings?: { tool: string; target: string; ms: number; at?: number }[];
 }
 
 export interface SessionData {

@@ -59,8 +59,19 @@ export interface ChangedFile {
   rewritten?: boolean;
 }
 
+/** Jak dlouho akce trvala (pro přehled, kde se kolo zdrželo). */
+export interface ActionTiming {
+  tool: string;
+  target: string;
+  ms: number;
+  /** začátek akce v ms od začátku bloku (čtecí akce běží souběžně, jejich doby se překrývají) */
+  at?: number;
+}
+
 export interface RunOutcome {
   results: ActionResult[];
+  /** doba každé vykonané akce v pořadí bloku */
+  timings: ActionTiming[];
   changedFiles: boolean;
   changedPaths: string[];
   changes: ChangedFile[];
@@ -131,11 +142,12 @@ export class ToolRunner {
   }
 
   async runAll(actions: Action[], turn: number, ctx: RunContext = {}): Promise<RunOutcome> {
-    const outcome: RunOutcome = { results: [], changedFiles: false, changedPaths: [], changes: [], statuses: [], dialog: [], suggestions: [] };
+    const outcome: RunOutcome = { results: [], timings: [], changedFiles: false, changedPaths: [], changes: [], statuses: [], dialog: [], suggestions: [] };
     this.lastChange = undefined;
     this.touchedTools = new Map();
     this.toolCache = undefined;
     this.written = new Map();
+    this.blockStarted = Date.now();
     let i = 0;
     while (i < actions.length) {
       if (ctx.signal?.aborted) {
@@ -155,7 +167,9 @@ export class ToolRunner {
       const r = await this.timed(a, turn, outcome, ctx);
       if (r) outcome.results.push(r);
     }
+    this.checkMs = 0;
     await this.checkWritten();
+    if (this.checkMs > 0) outcome.timings.push({ tool: "check", target: "written files", ms: this.checkMs, at: Date.now() - this.checkMs - this.blockStarted });
     await this.tryChangedTools(actions, turn, outcome, ctx);
     return outcome;
   }
@@ -274,6 +288,10 @@ export class ToolRunner {
     const started = Date.now();
     const r = await this.runOne(a, turn, outcome, ctx.signal);
     ctx.onEnd?.(a, Date.now() - started);
+    if (!SILENT_TOOLS.has(a.tool)) {
+      const target = a.attrs.path ?? a.attrs.pattern ?? a.attrs.tool ?? a.attrs.from ?? (a.tool === "run" ? (a.body ?? "").trim().split("\n")[0].slice(0, 80) : "");
+      outcome.timings.push({ tool: a.tool, target, ms: Date.now() - started, at: started - this.blockStarted });
+    }
     if (!r) return undefined;
     if (r.meta?.duration === undefined && Date.now() - started > 1500) r.meta = { ...r.meta, duration: ((Date.now() - started) / 1000).toFixed(1) + "s" };
     const saveAbove = a.tool === "run" && r.status === "ok" ? Math.min(this.resultMaxChars, this.runOutputMaxChars) : this.resultMaxChars;
@@ -368,6 +386,8 @@ export class ToolRunner {
 
   /** Zapsané soubory ke kontrole: cesta → výsledek poslední akce, která soubor zapsala. */
   private written = new Map<string, ActionResult>();
+  private checkMs = 0;
+  private blockStarted = 0;
 
   /** Zapamatuje zápis ke kontrole na konci bloku (viz checkWritten). */
   private toCheck(r: ActionResult): ActionResult {
@@ -386,7 +406,9 @@ export class ToolRunner {
     if (!this.written.size) return;
     const pending = this.written;
     this.written = new Map();
+    const started = Date.now();
     const found = await checkWrittenFiles(this.host, [...pending.keys()]);
+    this.checkMs = Date.now() - started;
     for (const [path, issues] of found) {
       const r = pending.get(path);
       if (!r) continue;

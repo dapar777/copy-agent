@@ -454,6 +454,8 @@ export class TurnEngine {
       status: statusNote,
       errors: parsed.errors.length ? parsed.errors : undefined,
       dialog: outcome.dialog.length ? outcome.dialog : undefined,
+      execMs: Date.now() - startedAt,
+      timings: outcome.timings,
     };
     const prev = session.history[session.history.length - 1];
     const carried = prev?.undelivered ? prev.results.filter((r) => r.tool !== "ask") : [];
@@ -510,7 +512,12 @@ export class TurnEngine {
       return { kind: "ask", question: outcome.question, options: outcome.questionOptions, multi: outcome.questionMulti, record };
     }
 
+    const diagStarted = Date.now();
     const diagnostics = outcome.changedFiles ? await collectDiagnosticsSettled(this.host) : undefined;
+    if (outcome.changedFiles) {
+      record.timings = [...(record.timings ?? []), { tool: "diagnostics", target: "after changes", ms: Date.now() - diagStarted }];
+      record.execMs = Date.now() - startedAt;
+    }
     const prompt = buildResultsPrompt(
       session.id,
       session.turn,

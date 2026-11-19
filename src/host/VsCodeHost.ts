@@ -47,7 +47,7 @@ export class VsCodeHost implements Host {
   get policy(): HostPolicy {
     const insp = vscode.workspace.getConfiguration(CONFIG).inspect<string[]>("run.allowPatterns");
     const allowPatterns = [...new Set([...(insp?.globalValue ?? []), ...(insp?.workspaceValue ?? []), ...(insp?.workspaceFolderValue ?? [])])];
-    return { autoAllow: cfg<string[]>("run.autoAllow", []), allowPatterns, deny: cfg<string[]>("run.deny", []), protectedPaths: cfg<string[]>("protectedPaths", []) };
+    return { autoAllow: cfg<string[]>("run.autoAllow", []), allowPatterns, deny: cfg<string[]>("run.deny", []), protectedPaths: cfg<string[]>("protectedPaths", []), powershellNoProfile: cfg<boolean>("run.powershellNoProfile", true) };
   }
 
   assertInside(rel: string): void {
@@ -159,8 +159,10 @@ export class VsCodeHost implements Host {
     try {
       return await spawnCommand(command, cwd, timeoutMs, probeMs, signal, workspaceEnv(workspaceFolders().map((f) => f.fsPath), wsFile));
     } finally {
-      // příkaz mohl soubory vytvořit, změnit i smazat: index si před dalším dotazem projde disk
-      this.index?.markStale();
+      // příkaz mohl soubory vytvořit, změnit i smazat: změny hlásí sledování souborů (další dotaz na ně
+      // chvilku počká); celý disk se pro jistotu projde jen na pozadí
+      this.index?.settle(300);
+      this.index?.refreshInBackground();
     }
   }
 

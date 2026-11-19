@@ -143,8 +143,35 @@ export class WorkspaceIndex {
     this.stale = true;
   }
 
+  private settleUntil = 0;
+  private background: Promise<void> | undefined;
+
+  /**
+   * Právě doběhlo něco, co mohlo měnit soubory (příkaz), a změny hlásí sledování souborů: další dotaz
+   * chvíli počká, než jeho události dorazí. Levnější než procházet celý disk po každém příkazu.
+   */
+  settle(ms = 300): void {
+    this.settleUntil = Math.max(this.settleUntil, Date.now() + ms);
+  }
+
+  /**
+   * Projde disk na pozadí, aniž by na to dotazy čekaly: pojistka pro změny, které nikdo neohlásil
+   * (sledování souborů něco propustilo, soubory se změnily jinou cestou).
+   */
+  refreshInBackground(): void {
+    if (this.verifying || this.background || this.stale || !this.loaded || this.disposed) return;
+    this.background = this.verify()
+      .catch((e) => this.log(`index: ${(e as Error).message}`))
+      .finally(() => {
+        this.background = undefined;
+        this.verifiedAt = Date.now();
+      });
+  }
+
   /** Zajistí, že tabulka souborů odpovídá disku. Běžící průchod se sdílí. */
   async ensureFresh(): Promise<void> {
+    const wait = this.settleUntil - Date.now();
+    if (wait > 0) await new Promise((r) => setTimeout(r, Math.min(wait, 1000)));
     if (this.verifying) return this.verifying;
     if (!this.stale && Date.now() - this.verifiedAt <= (this.opts.maxAgeMs ?? Infinity)) return;
     this.stale = false;
@@ -153,7 +180,11 @@ export class WorkspaceIndex {
       this.loaded = true;
       this.load();
     }
-    this.verifying = this.verify().finally(() => {
+    const prior = this.background;
+    this.verifying = (async () => {
+      if (prior) await prior;
+      await this.verify();
+    })().finally(() => {
       this.verifying = undefined;
       this.verifiedAt = Date.now();
     });
@@ -373,7 +404,7 @@ export class WorkspaceIndex {
   /** Soubory odpovídající globu (v multi-root workspace glob začíná názvem složky, nebo platí pro všechny). */
   async match(glob: string, max = Infinity): Promise<string[]> {
     const all = await this.list();
-    if (glob === "**/*" || glob === "**") return max === Infinity ? all : all.slice(0, max);
+    if (glob === "**/*" || glob === "**") return all.slice(0, max);
     const g = glob.replace(/\\/g, "/").replace(/^\.\//, "").replace(/^\/+/, "");
     let res: RegExp[];
     if (!this.multi) res = [globToRegExp(g)];
@@ -470,6 +501,8 @@ export class WorkspaceIndex {
     }
     const encoding = detectEncodingName(buf, this.opts.fallbackEncoding?.() ?? "windows-1250");
     const text = this.decode(buf, encoding);
+    // soubor byl během čtení ohlášen jako změněný: tabulka už má nový záznam, tenhle text patří starému
+    if (this.entries.get(e.rel) !== e) return text.length > MAX_TEXT_CHARS || text.includes("\u0000") ? undefined : text;
     if (text.length > MAX_TEXT_CHARS) return skip("large");
     if (text.includes("\u0000")) return skip("binary");
     e.skipped = undefined;

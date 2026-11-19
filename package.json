@@ -2,7 +2,7 @@
   "name": "copy-agent",
   "displayName": "Copy Agent",
   "description": "Kódovací agent pro VS Code, který s LLM mluví přes schránku: prompt → chat (Copilot v Teams, claude.ai, ChatGPT…) → odpověď → akce. Bez API klíče.",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "publisher": "dapar",
   "license": "MIT",
   "engines": {
@@ -139,6 +139,10 @@
       {
         "command": "copyAgent.index.rebuild",
         "title": "Copy Agent: Přestavět index workspace"
+      },
+      {
+        "command": "copyAgent.index.benchmark",
+        "title": "Copy Agent: Změřit rychlost hledání (s indexem a bez)"
       }
     ],
     "menus": {
@@ -402,6 +406,11 @@
           "type": "boolean",
           "default": false,
           "description": "Model ke každé změně souboru rovnou připíše popis pro review (název, proč, riziko, krok plánu). Review změn je pak ukáže jako plán revize s popisy; bez toho se změny procházejí po blocích diffu bez popisů. Popisy prodlužují odpověď modelu."
+        },
+        "copyAgent.run.powershellNoProfile": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Když příkaz z `<run>` spouští PowerShell (`powershell` nebo `pwsh`) bez `-NoProfile`, Copy Agent mu přidá `-NoProfile -NonInteractive`. PowerShell pak nenačítá profil uživatele a startuje znatelně rychleji. Vypněte, pokud vaše skripty profil potřebují."
         },
         "copyAgent.index.enabled": {
           "type": "boolean",

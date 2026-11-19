@@ -12,7 +12,7 @@ import * as fs from "fs/promises";
 import * as path from "path";
 import { TurnEngine } from "../engine/TurnEngine";
 import { createSession, SessionData } from "../engine/SessionData";
-import { describeActions, describeResults, Transcript } from "../engine/Transcript";
+import { describeActions, describeResults, describeTimings, Transcript } from "../engine/Transcript";
 import { NodeHost } from "../host/NodeHost";
 import { BUILTIN_TOOLS } from "../index/builtin";
 import { buildAgentInstructions, DEFAULT_OPTIONS, splitPrompt } from "../protocol/prompt";
@@ -131,6 +131,8 @@ async function main(): Promise<void> {
         const rec = step.record;
         await transcript.append({ session: s.id, kind: "actions", turn, text: describeActions(rec.actions) });
         await transcript.append({ session: s.id, kind: "results", turn, text: describeResults(rec.results) });
+        const timing = describeTimings(rec);
+        if (timing) console.log(`⏱ ${timing}`);
         if (step.kind === "done") await transcript.append({ session: s.id, kind: "done", text: step.summary });
         if (step.kind === "ask") await transcript.append({ session: s.id, kind: "ask", text: step.question });
       }

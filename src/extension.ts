@@ -68,6 +68,7 @@ export function activate(context: vscode.ExtensionContext): void {
     approvals,
     status,
     indexService,
+    cmd("copyAgent.index.benchmark", () => controller.benchmark()),
     cmd("copyAgent.index.rebuild", () => {
       indexService.reset(true);
       void indexService.index;

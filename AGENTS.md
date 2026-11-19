@@ -17,6 +17,11 @@
   bez `vscode` a má testy; `ReviewManager` a panel se Vitestem netestují.
 - `skills/review-plan` (skript i pravidla) je kopie ze `dapar777/vscode-review` (`skill/review-plan`);
   mění se tam i tady, SKILL.md se liší jen kroky pro protokol Copy Agenta.
+- Index workspace je v `src/index/` (`WorkspaceIndex`, `tokens`, `symbols`, `builtin` bez `vscode`;
+  `IndexService` je lepidlo pro VS Code), testy `test/index.test.ts`. Kdo mění předvýběr při hledání
+  (`requiredFragments`, otisk), musí nechat projít test „gives exactly what a brute-force search gives“:
+  hledání přes index smí být jen rychlejší, nikdy ne jiné. Nástroje čtou hromadně přes `host.index`
+  (když je), jednotlivé `<read>`/`<write>`/`<edit>` vždy přímo z disku. Popis v DESIGN.md.
 - Nástroje pro `<call>` (načtení `tool.json`, kontrola argumentů, spuštění, otisk a důvěra) jsou v
   `src/tools/scripttools.ts` bez `vscode`, testy v `test/scripttools.test.ts` (potřebují Python 3, jinak
   se testy se skriptem přeskočí). Popis je v DESIGN.md, oddíl Nástroje.
