@@ -27,6 +27,7 @@ Bodies of <write>, <edit>, <run>, <ask>, <status>, <done> are verbatim plain tex
 - <status>body</status>: one-sentence progress note for the user
 - <dialog from>body</dialog>: record a chat exchange that happened outside the block
 - <plan>body</plan>: markdown checklist for larger tasks; resend whole when it changes
+- <change title risk? step?>body</change>: reviewer's note on the change made right before it (only when CHANGE NOTES are ON)
 - <suggest kind scope? title update? lang? file?>body</suggest>: propose a reusable improvement (skill, script, rule, hook, allow, task…); user approves
 - <done reviewed?>body</done>: finish with a summary (last in the block)
 

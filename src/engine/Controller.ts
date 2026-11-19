@@ -244,6 +244,7 @@ export class Controller implements vscode.Disposable {
     const previous = this.session.current?.id;
     const s = this.session.start(task);
     s.planMode = planMode;
+    this.review.setTitle(original ?? task);
     this.items = [];
     this.pushItem({ kind: "task", text: original ?? task, data: { planMode } });
     this.logLine(`▶ Nový úkol${planMode ? " (PLAN)" : ""}: ${task.split("\n")[0]}`);
@@ -780,6 +781,7 @@ export class Controller implements vscode.Disposable {
         if (kind === "create") this.checkpoint.noteCreated(turn, path);
       },
       onWillDelete: (path, content, turn) => this.review.registerDelete(path, content, turn),
+      onNote: (note) => { if (!isReviewData(note.path)) this.review.addNote(note); },
       approve: cfg<boolean>("review.requireApproval", false) ? (p, b, a) => this.approveDiff(p, b, a) : undefined,
     };
     const engine = new TurnEngine(
@@ -793,6 +795,7 @@ export class Controller implements vscode.Disposable {
         language: cfg("prompt.language", "cs"),
         treeMaxEntries: cfg("prompt.treeMaxEntries", 120),
         planAuto: cfg("plan.auto", true),
+        describeChanges: cfg<boolean>("review.describeChanges", false),
         continuousSuggest: cfg("suggest.continuous", false),
         directDialog: cfg("ask.direct", true),
         bundleUsage: cfg<BundleUsage>("bundle.usage", "encourage"),

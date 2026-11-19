@@ -93,7 +93,7 @@ src/
 ├── engine/                 TurnEngine (smyčka kola bez UI), Controller (VS Code orchestrace), Session, SessionData, Transcript
 ├── host/                   Host rozhraní, NodeHost (CLI/testy), VsCodeHost, spawn, screenshot
 ├── clipboard/              ClipboardBridge, ClipboardOwner (detekce vložení), FileReplyWatcher
-├── review/                 ReviewManager (baseline, hunky, CodeLens, dekorace)
+├── review/                 ReviewManager (baseline, hunky, CodeLens, dekorace, sada pro Review změn), changeset (čistá logika sady a popisů)
 ├── safety/                 Policy, Approvals, Checkpoint
 ├── skills/                 Skills (+ skripty), Hooks, GlobalConfig (~/.copy-agent)
 ├── ui/                     SidebarView (webview)
@@ -109,3 +109,22 @@ src/
 - Soubory do schránky a detekce vložení jsou jen na Windows; jinde se příloha přikládá ručně
   z `.copy-agent/out/` a další krok se spouští tlačítkem.
 - Screenshoty jen na Windows.
+
+## Změny agenta v rozšíření Review změn
+
+Výchozí nástroj na procházení změn je rozšíření Review změn (`dapar.vscode-review`); vestavěné
+procházení v editoru zůstává jako záloha. Rozšíření se neváží na sebe kódem, jen souborem a příkazy:
+
+- **Sada změn.** `ReviewManager` po každé změně zapíše čekající změny do `.copy-agent/review/`:
+  `sada.json` (soubory absolutní cestou, jejich stav, příkazy pro přijetí a zamítnutí) a `base/`
+  se zněním souborů před změnou. Review změn nad sadou počítá diff samo, bez správy verzí, a svoje
+  schválení ukládá do téže složky (`uzivatel.json`). Vyřízená sada schválení i popisy maže.
+- **Příkazy.** `reviewZmen.sada(soubor, cesta?)` otevře review nad sadou, `reviewZmen.stavSady(soubor)`
+  vrátí kroky plánu a soubory s počty schválených kusů pro přehled v panelu. Opačným směrem volá
+  Review změn `copyAgent.review.acceptAll` a `copyAgent.review.revert({ soubor, cely, upravy })`:
+  zamítnutý kus vrací Copy Agent, protože zná kódování souboru a hlásí zamítnutí modelu.
+- **Popisy od modelu.** S volbou `review.describeChanges` dostane úkol pokyn psát za každou změnu
+  `<change>`. `ToolRunner` popis přiřadí k poslední změně souboru v bloku (znění před akcí a po ní),
+  `changeset.ts` z popisů spočítá rozsahy řádků v aktuálním znění (pozdější akce je posouvají nebo
+  přepisují) a zapíše `agent.json` vedle sady: kusy, rizika a kroky plánu podle `step`. Pokyn je
+  jen v úkolu; instrukce agenta v Copilotu znají akci, ale ne povinnost ji psát.

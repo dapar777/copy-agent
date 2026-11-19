@@ -68,6 +68,24 @@ helps the reviewer, so never describe a change you did not see in the diff.
 7. `<done>` with a short summary: number of pieces and steps, the risky pieces, the open questions,
    and that the review opens with the command "Review změn: Otevřít" (Ctrl+Alt+R).
 
+## Committed changes: `--commits`, `--message`
+
+Only when the text after the command contains `--commits <list>` or `--message <text>`, or the user
+asks for a review of commits in words: review changes that are already committed instead of the
+working copy.
+
+- `--commits` takes commits or revisions separated by commas (Git: hashes, refs, ranges `A..B`; SVN:
+  `r120`, `121`, ranges `122:125`). `--message` takes a text and selects every commit of the current
+  branch whose message contains it (a ticket number). Pass them unchanged to BOTH `diff` and `check`.
+- The selected commits are one change: every file is listed from before its first selected commit
+  to after its last one, so describe the result, not the single commits. The header of the listing
+  names the commits; put what they say into `souhrn`.
+- A file may carry the note that commits outside the selection changed it in between. Their lines
+  are part of the diff and need a piece too; say in `popis` that the change comes from another commit.
+- The draft still goes to `.copy-agent/review-agent.json`; `check` with the same options installs it
+  where the extension expects the data of this selection (the header of the listing names the place).
+- Everything else (pieces, plan, `--review`) works the same.
+
 ## Full review: `--review`
 
 Only when the text after the command contains `--review`, or the user asks for a review in words:
@@ -145,11 +163,14 @@ then `<edit>` appending the rest, and run the check in the last part.
 comments, answers) in `.review/uzivatel.json`; never touch that file.
 
 ## Help
-Použití: /review-plan [--review] [rozsah nebo pokyny]
+Použití: /review-plan [--review] [--commits výčet | --message text] [rozsah nebo pokyny]
 Projde necommitnuté změny ve všech pracovních kopiích (Git i SVN, i ve workspace s více složkami), rozdělí je na kusy, popíše je, ohodnotí riziko, sestaví plán revize a uloží ho do .review/agent.json pro rozšíření Review změn (dapar.vscode-review). Zdrojové soubory nemění.
 S přepínačem --review udělá navíc plné code review (správnost, bezpečnost, výkon, testy): nálezy uloží k jednotlivým kusům a řádkům a vygeneruje zprávu .review/review.md. Rozšíření pak nálezy ukazuje přímo u změn s odkazem do zprávy.
+S --commits nebo --message nereviduje pracovní kopii, ale už commitnuté změny: commity nebo revize výčtem (a1b2c3d, f4e5..HEAD, r120, 122:125), nebo všechny commity větve, které mají ve zprávě daný text (číslo úkolu). Vybrané commity bere jako jednu změnu.
 Příklady:
 - /review-plan
 - /review-plan --review
+- /review-plan --review --message NIP-1234
+- /review-plan --commits r1520, 1523
 - /review-plan jen pracovní kopie db
 - /review-plan zaměř se na transakce a výkon

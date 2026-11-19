@@ -14,6 +14,10 @@ Options:
   --depth N          how deep to look for separately checked-out working copies (default 2)
   --scope MODE       git: auto (staged if anything is staged, else working tree), staged, working
   --changelist NAME  svn: only files of this changelist
+  --commits LIST     review committed changes instead of the working copy: commits or revisions separated
+                     by commas or spaces. Git: hashes, refs, ranges A..B. SVN: r120, 121, ranges 122:125.
+  --message TEXT     review committed changes: every commit of the current branch whose message contains
+                     TEXT (case-insensitive), e.g. a ticket number. May be combined with --commits.
   --encoding NAME    encoding of files that are not valid UTF-8 (default cp1250)
   --context N        diff: context lines around changes (default 3)
   --max-lines N      diff: print at most N changed lines per file (default 400, 0 = no limit)
@@ -27,7 +31,10 @@ Options:
   --no-write         check: only validate, write nothing
 
 Works with Git and SVN working copies, several of them in one workspace. Unversioned folders are
-ignored. Python 3.8+, standard library only. The mapping of pieces to changed lines and the
+ignored. With --commits or --message the selected commits are reviewed as one change: every file is
+compared from before the first selected commit that touches it to after the last one, and the data
+live in <main>/.review/commity/<key>/ (the diff command prints the path). Pass the same options to
+diff and check. Python 3.8+, standard library only. The mapping of pieces to changed lines and the
 fingerprint are the same as in the extension (src/core/pieces.ts); keep them in sync.
 """
 import argparse
@@ -297,6 +304,192 @@ class Svn:
                 return out
         code, out, _ = self.svn("diff", "--internal-diff", c["path"])
         return out if code == 0 and out else None
+
+
+# ---------------------------------------------------------------- committed changes
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
+
+def parse_list(text):
+    return [x for x in re.split(r"[\s,;]+", text or "") if x]
+
+
+def selection_key(items, message):
+    """Names the data folder of a selection of commits; the extension computes the same key."""
+    return hashlib.sha256(("s=%s\nz=%s" % (",".join(items), message.strip())).encode("utf-8")).hexdigest()[:10]
+
+
+class GitCommits:
+    """The selected commits of a Git working copy as one change: a file goes from the parent of the first
+    selected commit that touches it to the last one. The same as gitCommitProvider() in the extension."""
+
+    def __init__(self, d, items, message):
+        self.dir, self.items, self.message = d, items, message.strip()
+        self.commits, self.missing, self.touched, self.cache = [], [], {}, {}
+
+    def git(self, *args):
+        return run(["git", "-c", "core.quotepath=off", *args], self.dir)
+
+    def show(self, rev, path):
+        key = (rev, path)
+        if key not in self.cache:
+            code, out, _ = (1, b"", "") if rev == EMPTY_TREE else self.git("show", "%s:./%s" % (rev, path))
+            self.cache[key] = out if code == 0 else None
+        return self.cache[key]
+
+    def changes(self):
+        hashes = []
+        for item in self.items:
+            code, out, _ = self.git("rev-list", item) if ".." in item else self.git("rev-parse", "--verify", "-q", item + "^{commit}")
+            found = out.decode("utf-8", "replace").split()
+            if code == 0 and found:
+                hashes += [h for h in found if h not in hashes]
+            else:
+                self.missing.append(item)
+        if self.message:
+            code, out, _ = self.git("log", "-i", "-F", "--grep=" + self.message, "--format=%H")
+            hashes += [h for h in out.decode("utf-8", "replace").split() if code == 0 and h not in hashes]
+        if not hashes:
+            return []
+        order = self.git("rev-list", "--topo-order", "--reverse", *hashes)[1].decode("utf-8", "replace").split()
+        ordered = [h for h in order if h in set(hashes)]
+        meta = self.git("log", "--no-walk=unsorted", "--format=%H%x1f%h%x1f%an%x1f%cI%x1f%s", *ordered)[1].decode("utf-8", "replace")
+        by_id = {l.split("\x1f")[0]: l.split("\x1f") for l in meta.split("\n") if l.strip()}
+        self.commits = [{"id": h, "short": by_id[h][1], "author": by_id[h][2], "date": by_id[h][3], "subject": by_id[h][4]} for h in ordered if h in by_id]
+        for c in self.commits:
+            base = c["id"] + "^" if self.git("rev-parse", "--verify", "-q", c["id"] + "^")[0] == 0 else EMPTY_TREE
+            parts = self.git("diff", "--name-status", "-z", "--no-renames", "--relative", base, c["id"])[1].decode("utf-8", "replace").split("\0")
+            for i in range(0, len(parts) - 1, 2):
+                t = self.touched.setdefault(slash(parts[i + 1]), {"base": base, "ids": []})
+                t["last"] = c["id"]
+                t["ids"].append(c["short"])
+        selected, res = {c["short"] for c in self.commits}, []
+        for path, t in self.touched.items():
+            old, new = self.show(t["base"], path), self.show(t["last"], path)
+            if (old is None and new is None) or old == new:  # added and removed again, or a change taken back
+                continue
+            between = self.git("log", "--format=%h", t["last"] if t["base"] == EMPTY_TREE else "%s..%s" % (t["base"], t["last"]), "--", path)[1].decode("utf-8", "replace").split()
+            res.append({"path": path, "status": "added" if old is None else "deleted" if new is None else "modified",
+                        "commits": t["ids"], "foreign": [h for h in between if h not in selected][::-1]})
+        return res
+
+    def old(self, c):
+        return self.show(self.touched[c["path"]]["base"], c["path"])
+
+    def new(self, c):
+        return self.show(self.touched[c["path"]]["last"], c["path"])
+
+    def diff(self, c, context):
+        t = self.touched[c["path"]]
+        code, out, _ = self.git("diff", "-U%d" % context, "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--relative", t["base"], t["last"], "--", c["path"])
+        return out if code == 0 else None
+
+
+def svn_log(xml):
+    unx = lambda v: v.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", '"').replace("&apos;", "'").replace("&amp;", "&")
+    out = []
+    for m in re.finditer(r'<logentry\s+revision="(\d+)"\s*>([\s\S]*?)</logentry>', xml):
+        body = m.group(2)
+        first = lambda rx: (re.search(rx, body) or [None, ""])[1]
+        paths = [{"action": (re.search(r'\baction="([^"]*)"', a) or [None, ""])[1], "kind": (re.search(r'\bkind="([^"]*)"', a) or [None, ""])[1],
+                  "path": unx(p), "copy": "copyfrom-path=" in a} for a, p in re.findall(r"<path\b([^>]*)>([^<]*)</path>", body)]
+        out.append({"rev": int(m.group(1)), "author": unx(first(r"<author>([^<]*)</author>")), "date": first(r"<date>([^<]*)</date>"),
+                    "msg": unx(first(r"<msg>([\s\S]*?)</msg>")), "paths": paths})
+    return out
+
+
+class SvnCommits:
+    """The same for revisions of Subversion. Files are read from the repository by URL, so the working copy
+    does not have to be at those revisions. The same as svnCommitProvider() in the extension."""
+
+    def __init__(self, d, items, message):
+        self.dir, self.items, self.message = d, items, message.strip()
+        self.commits, self.missing, self.touched, self.cache, self.prefix = [], [], {}, {}, ""
+
+    def svn(self, *args):
+        return run(["svn", "--non-interactive", *args], self.dir)
+
+    def at(self, path, rev):
+        return "^%s/%s@%s" % (self.prefix, path, rev)
+
+    def cat(self, path, rev):
+        key = (rev, path)
+        if key not in self.cache:
+            code, out, _ = (1, b"", "") if rev == 0 else self.svn("cat", self.at(path, rev))
+            self.cache[key] = out if code == 0 else None
+        return self.cache[key]
+
+    def log(self, *args):
+        # the history is read from the repository URL: a working copy that was not updated after a commit does not see it
+        code, out, _ = self.svn("log", "--xml", "-v", *args, "^" + (self.prefix or "/"))
+        return svn_log(out.decode("utf-8", "replace")) if code == 0 else []
+
+    def changes(self):
+        info = self.svn("info", "--xml", ".")[1].decode("utf-8", "replace")
+        rel = (re.search(r"<relative-url>([^<]*)</relative-url>", info) or [None, ""])[1].lstrip("^").rstrip("/")
+        self.prefix = urllib.parse.unquote(rel)
+        entries = {}
+        for item in self.items:
+            one, span = re.match(r"^r?(\d+)$", item, re.I), re.match(r"^r?(\d+)\s*[:-]\s*r?(\d+)$", item, re.I)
+            found = self.log("-r", one.group(1)) if one else self.log("-r", "%d:%d" % tuple(sorted(map(int, span.groups())))) if span else []
+            if found:
+                entries.update((e["rev"], e) for e in found)
+            else:
+                self.missing.append(item)
+        if self.message:  # --search also looks at authors and paths; only the message counts here
+            entries.update((e["rev"], e) for e in self.log("--search", self.message) if self.message.lower() in e["msg"].lower())
+        ordered = [entries[r] for r in sorted(entries)]
+        self.commits = [{"id": str(e["rev"]), "short": "r%d" % e["rev"], "author": e["author"], "date": e["date"], "subject": (e["msg"].strip().split("\n") or [""])[0]} for e in ordered]
+        inside = lambda p: p[len(self.prefix) + 1:] if p.startswith(self.prefix + "/") else None
+        for e in ordered:
+            files = []
+            for p in e["paths"]:
+                rel = inside(p["path"])
+                if rel is None:
+                    continue
+                if p["kind"] != "dir":
+                    files.append(rel)
+                elif p["action"] == "D" or p["copy"]:  # a deleted or copied directory is one entry; `svn list` names its files
+                    code, out, _ = self.svn("list", "-R", self.at(rel, e["rev"] - 1 if p["action"] == "D" else e["rev"]))
+                    files += ["%s/%s" % (rel, l) for l in out.decode("utf-8", "replace").splitlines() if code == 0 and l and not l.endswith("/")]
+            for f in files:
+                t = self.touched.setdefault(f, {"base": e["rev"] - 1, "ids": []})
+                t["last"] = e["rev"]
+                t["ids"].append("r%d" % e["rev"])
+        foreign = {}
+        if len(ordered) > 1:  # revisions outside the selection between the selected ones: one query for the whole span
+            for e in self.log("-r", "%d:%d" % (ordered[0]["rev"], ordered[-1]["rev"])):
+                if e["rev"] not in entries:
+                    for p in e["paths"]:
+                        if inside(p["path"]) is not None:
+                            foreign.setdefault(inside(p["path"]), []).append(e["rev"])
+        res = []
+        for path, t in self.touched.items():
+            old, new = self.cat(path, t["base"]), self.cat(path, t["last"])
+            if (old is None and new is None) or old == new:
+                continue
+            res.append({"path": path, "status": "added" if old is None else "deleted" if new is None else "modified", "commits": t["ids"],
+                        "foreign": ["r%d" % r for r in foreign.get(path, []) if t["base"] < r < t["last"]]})
+        return res
+
+    def old(self, c):
+        return self.cat(c["path"], self.touched[c["path"]]["base"])
+
+    def new(self, c):
+        return self.cat(c["path"], self.touched[c["path"]]["last"])
+
+    def diff(self, c, context):
+        t = self.touched[c["path"]]
+        if c["status"] != "modified":
+            return None
+        code, out, _ = self.svn("diff", "--internal-diff", self.at(c["path"], t["base"]), self.at(c["path"], t["last"]))
+        return out if code == 0 and out else None
+
+
+def data_dir(main, args):
+    """Where the review data of the selected source live: .review/ for the working copy, a subfolder for commits."""
+    sub = os.path.join("commity", selection_key(parse_list(args.commits), args.message)) if args.commits or args.message else ""
+    return os.path.join(main, ".review", sub)
 
 
 # ---------------------------------------------------------------- changed lines
@@ -957,13 +1150,20 @@ def collect(args):
     main, folders = main_dir(args)
     files = []
     roots = find_roots(folders, main, args.depth)
+    committed = bool(args.commits or args.message)
     for root in roots:
-        prov = Git(root["dir"], args.scope) if root["vcs"] == "git" else Svn(root["dir"], args.changelist)
-        for c in sorted(prov.changes(), key=lambda c: c["path"]):
+        if committed:
+            prov = (GitCommits if root["vcs"] == "git" else SvnCommits)(root["dir"], parse_list(args.commits), args.message)
+        else:
+            prov = Git(root["dir"], args.scope) if root["vcs"] == "git" else Svn(root["dir"], args.changelist)
+        changes = prov.changes()
+        root["commits"], root["missing"] = getattr(prov, "commits", []), getattr(prov, "missing", [])
+        for c in sorted(changes, key=lambda c: c["path"]):
             path = (root["prefix"] + "/" if root["prefix"] else "") + c["path"]
             if path == ".review" or path.startswith(".review/") or "/.review/" in path:
                 continue
-            f = {"path": path, "rel": c["path"], "root": root["name"], "vcs": root["vcs"], "status": c["status"], "kind": "text", "entries": [], "hunks": []}
+            f = {"path": path, "rel": c["path"], "root": root["name"], "vcs": root["vcs"], "status": c["status"], "kind": "text", "entries": [], "hunks": [],
+                 "commits": c.get("commits", []), "foreign": c.get("foreign", [])}
             if c.get("orig"):
                 f["orig"] = (root["prefix"] + "/" if root["prefix"] else "") + c["orig"]
             old, new = prov.old(c), prov.new(c)
@@ -1003,6 +1203,15 @@ def listing(main, roots, files, args):
     minus = lambda f: sum(1 for e in f["entries"] if e["t"] == "-")
     out = ["# Changes for review. Main directory: %s" % slash(main),
            "# Working copies: %s" % (", ".join("%s (%s)" % (r["name"], r["vcs"]) for r in roots) or "none found")]
+    if args.commits or args.message:
+        every = [(r, c) for r in roots for c in r.get("commits", [])]
+        missing = [m for m in (roots[0].get("missing", []) if roots else []) if all(m in r.get("missing", []) for r in roots)]
+        out.append("# Committed changes%s%s: %d commits, reviewed as one change (each file from before its first to after its last selected commit)."
+                   % (" " + ", ".join(parse_list(args.commits)) if args.commits else "", ' with "%s" in the message' % args.message.strip() if args.message else "", len(every)))
+        out += ["#   %s %s (%s%s)" % (c["short"], c["subject"], c["author"], ", " + r["name"] if len(roots) > 1 else "") for r, c in every]
+        if missing:
+            out.append("# Not found: %s" % ", ".join(missing))
+        out.append("# Data file: %s (pass the same --commits/--message to check)" % slash(os.path.join(data_dir(main, args), "agent.json")))
     if args.path:
         out.append("# Only: %s" % ", ".join(args.path))
     if not files:
@@ -1018,6 +1227,9 @@ def listing(main, roots, files, args):
     for f in files:
         out.append("")
         out.append("=== %s [%s, %s%s] +%d -%d" % (f["path"], f["status"], f["vcs"], ", from " + f["orig"] if f.get("orig") else "", plus(f), minus(f)))
+        if f.get("foreign"):
+            out.append("(commits %s; between them the file was also changed by %s, which are NOT in the selection but are part of this diff)"
+                       % (", ".join(f["commits"]), ", ".join(f["foreign"])))
         if f["kind"] == "binary":
             out.append("(binary or too large: do not create a piece for it, the extension shows it on its own)")
             continue
@@ -1180,9 +1392,9 @@ def excerpt(f, own, line, around=3):
     return [(e["t"], e["o"] if e["t"] == "-" else e["n"], e["s"]) for e in own[:2 * around + 1]]
 
 
-def render_review(data, files, pieces, parents, lines_of, file_of, main, roots):
+def render_review(data, files, pieces, parents, lines_of, file_of, main, roots, report_dir):
     """The review as a readable Markdown report: verdict, table of findings, every finding with its code, the plan."""
-    md_dir = os.path.join(main, ".review")
+    md_dir = report_dir
     by_id = {p["id"]: p for p in pieces if p.get("id")}
     parent_of = {p["id"]: p.get("rodic") for p in pieces if p.get("id")}
     step_of = {}
@@ -1293,7 +1505,7 @@ def on_disk(main, roots, path):
 
 def cmd_check(args):
     main, roots, files = collect(args)
-    target = os.path.join(main, ".review", "agent.json")
+    target = os.path.join(data_dir(main, args), "agent.json")
     path = os.path.abspath(args.file) if args.file else target
     try:
         with open(path, encoding="utf-8-sig") as fh:
@@ -1432,7 +1644,7 @@ def cmd_check(args):
         print("warning: " + w)
     for e in errors:
         print("ERROR: " + e)
-    report = os.path.join(main, ".review", "review.md")
+    report = os.path.join(data_dir(main, args), "review.md")
     if not errors and not args.no_write:
         os.makedirs(os.path.dirname(target), exist_ok=True)
         with open(target, "w", encoding="utf-8", newline="\n") as fh:
@@ -1443,7 +1655,7 @@ def cmd_check(args):
         # the report always matches the data: written with a review, removed without one
         if reviewed:
             with open(report, "w", encoding="utf-8", newline="\n") as fh:
-                fh.write("\n".join(render_review(data, files, pieces, all_parents, lines_of, file_of, main, roots)).rstrip() + "\n")
+                fh.write("\n".join(render_review(data, files, pieces, all_parents, lines_of, file_of, main, roots, os.path.dirname(report))).rstrip() + "\n")
         elif os.path.exists(report):
             os.remove(report)
         git_exclude(main)
@@ -1462,6 +1674,8 @@ def main():
     ap.add_argument("--depth", type=int, default=2)
     ap.add_argument("--scope", choices=["auto", "staged", "working"], default="auto")
     ap.add_argument("--changelist", default="")
+    ap.add_argument("--commits", default="")
+    ap.add_argument("--message", default="")
     ap.add_argument("--encoding", default="cp1250")
     ap.add_argument("--context", type=int, default=3)
     ap.add_argument("--max-lines", type=int, default=400)

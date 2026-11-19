@@ -2,7 +2,7 @@
   "name": "copy-agent",
   "displayName": "Copy Agent",
   "description": "Kódovací agent pro VS Code, který s LLM mluví přes schránku: prompt → chat (Copilot v Teams, claude.ai, ChatGPT…) → odpověď → akce. Bez API klíče.",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "publisher": "dapar",
   "license": "MIT",
   "engines": {
@@ -127,6 +127,14 @@
       {
         "command": "copyAgent.review.openDiff",
         "title": "Copy Agent: Zobrazit diff souboru"
+      },
+      {
+        "command": "copyAgent.review.open",
+        "title": "Copy Agent: Otevřít změny v Review změn"
+      },
+      {
+        "command": "copyAgent.review.revert",
+        "title": "Copy Agent: Vrátit zamítnutý kus (volá Review změn)"
       }
     ],
     "menus": {
@@ -149,6 +157,10 @@
         },
         {
           "command": "copyAgent.review.openDiff",
+          "when": "false"
+        },
+        {
+          "command": "copyAgent.review.revert",
           "when": "false"
         }
       ]
@@ -361,6 +373,24 @@
             "**/*.key"
           ],
           "description": "Cesty (globy), do kterých agent nesmí zapisovat ani je mazat."
+        },
+        "copyAgent.review.tool": {
+          "type": "string",
+          "enum": [
+            "review-zmen",
+            "editor"
+          ],
+          "enumDescriptions": [
+            "Rozšíření Review změn (dapar.vscode-review): plán revize, schvalování po kusech, zamítnutí kusu. Když není nainstalované, použije se editor.",
+            "Vestavěné procházení v editoru: diff a CodeLens Přijmout / Zamítnout nad každou změnou."
+          ],
+          "default": "review-zmen",
+          "description": "Čím se procházejí změny, které agent udělal."
+        },
+        "copyAgent.review.describeChanges": {
+          "type": "boolean",
+          "default": false,
+          "description": "Model ke každé změně souboru rovnou připíše popis pro review (název, proč, riziko, krok plánu). Review změn je pak ukáže jako plán revize s popisy; bez toho se změny procházejí po blocích diffu bez popisů. Popisy prodlužují odpověď modelu."
         },
         "copyAgent.review.requireApproval": {
           "type": "boolean",

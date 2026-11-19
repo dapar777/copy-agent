@@ -1,3 +1,4 @@
+import type { ChangeNote } from "../review/changeset";
 import { Host } from "../host/Host";
 import { applyHunks, parseHunks } from "../protocol/edit";
 import { STATE_DIR } from "../protocol/roots";
@@ -20,6 +21,16 @@ export interface ChangeListener {
   onWillDelete(path: string, content: string, turn: number): void;
   /** volitelné schválení před zápisem; undefined = vždy povoleno */
   approve?(path: string, before: string, after: string): Promise<boolean>;
+  /** model popsal změnu, kterou právě udělal (<change>): popis patří k souboru a znění před akcí a po ní */
+  onNote?(note: ChangeNote): void;
+}
+
+/** Poslední změna souboru v bloku: k ní se váže následující <change>. */
+interface LastChange {
+  path: string;
+  kind: "create" | "modify" | "delete";
+  before: string;
+  after: string;
 }
 
 export interface SuggestionDraft {
@@ -80,8 +91,11 @@ export class ToolRunner {
     private readonly bundleOptions: BundleOptions = {},
   ) {}
 
+  private lastChange: LastChange | undefined;
+
   async runAll(actions: Action[], turn: number, ctx: RunContext = {}): Promise<RunOutcome> {
     const outcome: RunOutcome = { results: [], changedFiles: false, changedPaths: [], changes: [], statuses: [], dialog: [], suggestions: [] };
+    this.lastChange = undefined;
     let i = 0;
     while (i < actions.length) {
       if (ctx.signal?.aborted) {
@@ -170,6 +184,16 @@ export class ToolRunner {
           return await this.plan(a, outcome);
         case "suggest":
           return this.suggest(a, outcome);
+        case "change": {
+          // Popis patří ke změně těsně před ním; bez ní není k čemu ho přiřadit.
+          const c = this.lastChange;
+          if (!c) {
+            this.host.log(`<change> bez předchozí změny souboru: ${a.attrs.title ?? ""}`);
+            return undefined;
+          }
+          this.listener?.onNote?.({ ...c, turn, title: a.attrs.title ?? "", text: (a.body ?? "").trim(), risk: a.attrs.risk, step: a.attrs.step });
+          return undefined;
+        }
         case "status":
           outcome.statuses.push(a.body ?? "");
           this.host.log(`● ${a.body ?? ""}`);
@@ -243,6 +267,7 @@ export class ToolRunner {
     this.listener?.onWillChange(path, exists ? "modify" : "create", baseline, turn);
     const enc = await this.host.fileEncoding(path);
     await this.host.writeFile(path, content);
+    this.lastChange = { path, kind: exists ? "modify" : "create", before: baseline, after: content };
     const lines = content.split("\n").length;
     this.markChanged(outcome, { path, kind: exists ? "modify" : "create", lines, rewritten: exists });
     const meta: Record<string, string | number> = { [exists ? "overwritten" : "created"]: `${lines} lines` };
@@ -282,6 +307,7 @@ export class ToolRunner {
       this.listener?.onWillChange(path, "modify", baseline, turn);
       const enc = await this.host.fileEncoding(path);
       await this.host.writeFile(path, sec.content);
+      this.lastChange = { path, kind: "modify", before: baseline, after: sec.content };
       this.markChanged(outcome, { path, kind: "modify", lines: sec.content.split("\n").length });
       const r = sec.replaced!;
       const what = mode === "replace" ? `Section "${r.heading}" (lines ${r.from}-${r.to}) replaced.` : `New section inserted ${mode} "${r.heading}" (now lines ${r.from}-${r.to}).`;
@@ -298,6 +324,7 @@ export class ToolRunner {
     this.listener?.onWillChange(path, "modify", baseline, turn);
     const enc = await this.host.fileEncoding(path);
     await this.host.writeFile(path, res.content);
+    this.lastChange = { path, kind: "modify", before: baseline, after: res.content };
     this.markChanged(outcome, { path, kind: "modify", lines: res.content.split("\n").length });
     const failText = res.failures.map((f) => `Hunk ${f.hunk} FAILED (others applied): ${f.reason}`).join("\n\n");
     const output = [failText, notes].filter(Boolean).join("\n\n");
@@ -315,6 +342,7 @@ export class ToolRunner {
     this.listener?.onWillDelete(from, content, turn);
     this.listener?.onWillChange(to, "create", "", turn);
     await this.host.moveFile(from, to);
+    this.lastChange = { path: to, kind: "create", before: "", after: content };
     this.markChanged(outcome, { path: from, kind: "delete" });
     this.markChanged(outcome, { path: to, kind: "move" });
     return { tool: "move", attrs: a.attrs, status: "ok" };
@@ -329,6 +357,7 @@ export class ToolRunner {
     const content = await this.host.readFile(path);
     this.listener?.onWillDelete(path, content, turn);
     await this.host.deleteFile(path);
+    this.lastChange = { path, kind: "delete", before: content, after: "" };
     this.markChanged(outcome, { path, kind: "delete" });
     return { tool: "delete", attrs: a.attrs, status: "ok" };
   }

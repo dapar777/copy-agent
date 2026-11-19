@@ -10,6 +10,10 @@
 - Výstup úspěšného `<run>` jde modelu jen jako posledních 3 000 znaků (`compactOkOutput`). Skript
   skillu, jehož výstup jsou data pro model, je proto zapisuje do souboru v `.copy-agent/` a skill si
   ho čte přes `<read … lines="A-B">` ve stejné odpovědi (viz `skills/review-plan`).
+- Změny agenta se procházejí v rozšíření Review změn. Spojuje je soubor sady v `.copy-agent/review/`
+  a příkazy (`reviewZmen.sada`, `reviewZmen.stavSady`, `copyAgent.review.revert`), viz DESIGN.md;
+  mění se spolu s `dapar777/vscode-review`. Logika sady a popisů `<change>` je v `src/review/changeset.ts`
+  bez `vscode` a má testy; `ReviewManager` a panel se Vitestem netestují.
 - `skills/review-plan` (skript i pravidla) je kopie ze `dapar777/vscode-review` (`skill/review-plan`);
   mění se tam i tady, SKILL.md se liší jen kroky pro protokol Copy Agenta.
 - Neměň `package.json` `contributes` bez doplnění odpovídajícího `registerCommand` v `src/extension.ts`.

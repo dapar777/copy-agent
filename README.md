@@ -15,11 +15,11 @@ postavený znovu kolem Copilota v Teams; co se liší, je v [DESIGN.md](DESIGN.m
 
 ## Instalace
 
-1. Stáhněte `copy-agent-0.1.2.vsix` a `install.bat` do jedné složky (nebo naklonujte repo).
+1. Stáhněte `copy-agent-0.2.0.vsix` a `install.bat` do jedné složky (nebo naklonujte repo).
 2. Poklepejte na `install.bat`. Skript najde VS Code (potřeba 1.106 nebo novější kvůli panelu v pravém postranním panelu), nainstaluje balíček a ověří, že je vidět.
 3. Restartujte VS Code (nebo `Developer: Reload Window`).
 
-Ručně: `code --install-extension copy-agent-0.1.2.vsix --force`, nebo Extensions › „…“ › *Install from VSIX…*.
+Ručně: `code --install-extension copy-agent-0.2.0.vsix --force`, nebo Extensions › „…“ › *Install from VSIX…*.
 
 Potom si založte agenta v Copilotu podle [copilot-agent/NAVOD.md](copilot-agent/NAVOD.md): instrukce
 pro něj dostanete do schránky příkazem **Copy Agent: Zkopírovat instrukce pro agenta v Copilotu**
@@ -41,9 +41,13 @@ pro něj dostanete do schránky příkazem **Copy Agent: Zkopírovat instrukce p
 4. Copy Agent provede akce (čtení, hledání, úpravy, příkazy, diagnostika) a rovnou dá do schránky
    další prompt s výsledky. Opakujte, dokud model nepošle `<done>`.
 
-Změny v souborech se aplikují hned (aby šly spustit testy), ale zůstávají **ke schválení** jako
-v Copilotu: v editoru jsou zvýrazněné, nad každou je CodeLens *Přijmout / Zamítnout*, příkaz
-**Copy Agent: Projít změny** je otevírá jednu po druhé. Zamítnutí se modelu nahlásí v dalším kole.
+Změny v souborech se aplikují hned (aby šly spustit testy), ale zůstávají **ke schválení**. Procházejí
+se v rozšíření [Review změn](https://github.com/dapar777/vscode-review) (`dapar.vscode-review`), když je
+nainstalované: panel má přehled změn ve stejné podobě jako jeho plán revize (kroky, soubory, kolik kusů
+je schváleno) a tlačítko **Otevřít review**; kliknutí na soubor otevře review rovnou u něj. Kus tam jde
+schválit nebo **zamítnout**: zamítnutý se vrátí do původního stavu a modelu se to nahlásí v dalším kole.
+Bez rozšíření (nebo s `copyAgent.review.tool = editor`) se změny procházejí v editoru: jsou zvýrazněné,
+nad každou je CodeLens *Přijmout / Zamítnout* a příkaz **Copy Agent: Projít změny** je otevírá jednu po druhé.
 Když provádění akcí stojí na schválení příkazu, stavová karta zežloutne, ukáže příkaz a tlačítka
 *Povolit / Zamítnout / Auto* přímo v ní.
 
@@ -99,6 +103,10 @@ Když provádění akcí stojí na schválení příkazu, stavová karta zežlou
   `/skill-creator <název> <k čemu je> [--local]` nový skill vytvoří přímo na správné místo (výchozí
   globálně; model smí mimo workspace zapisovat jen do `~/.copy-agent/`), se sekcí Help; `/název --help`
   ji zobrazí v panelu bez kola s modelem. Seznam skillů se po změně načte sám.
+- **Popisy změn rovnou od modelu** (`copyAgent.review.describeChanges`, výchozí vypnuto): model za každou
+  změnu souboru připíše `<change title="…" risk="…" step="…">proč</change>`. Copy Agent z popisů složí
+  plán revize pro Review změn (kusy s názvem, popisem a rizikem, kroky podle `step`), bez dalšího kola
+  s modelem. S vypnutou volbou se změny procházejí po blocích diffu bez popisů.
 - **Review změn před commitem**: `/review-plan` připraví data pro rozšíření
   [Review změn](https://github.com/dapar777/vscode-review) (`dapar.vscode-review`): rozdělí necommitnuté
   změny ze všech pracovních kopií (Git i SVN) na kusy, popíše je, ohodnotí riziko a sestaví plán revize.
@@ -108,7 +116,7 @@ Když provádění akcí stojí na schválení příkazu, stavová karta zežlou
   `.review/agent.json`. Změnu, kterou model nepopsal, kontrola nepustí. Rozšíření pak samo nabídne
   otevření review. S přepínačem `/review-plan --review` udělá model navíc plné code review: nálezy
   uloží ke kusům a řádkům a skript z nich vygeneruje zprávu `.review/review.md`; rozšíření je ukazuje
-  přímo u změn. Složka `.review/` se nepočítá mezi úpravy ke schválení a u SVN se doplní do `svn:ignore`.
+  přímo u změn. S `--commits <výčet>` nebo `--message <text>` připraví totéž pro už commitnuté změny. Složka `.review/` se nepočítá mezi úpravy ke schválení a u SVN se doplní do `svn:ignore`.
 - **Skripty skillů znají workspace**: spouštěné příkazy dostávají `COPY_AGENT_ROOTS` (kořenové složky
   oddělené oddělovačem cest) a `COPY_AGENT_WORKSPACE_FILE` (soubor `.code-workspace`, pokud je).
 - **Odkazy na soubory** v zadání jako `#cesta/soubor.ts`, `#soubor.ts:40-80`, `#file`, `#selection`.

@@ -26,6 +26,8 @@ export interface PromptOptions {
   language: string;
   planMode?: boolean;
   planAuto?: boolean;
+  /** model má ke každé změně souboru rovnou připsat popis pro review (<change>) */
+  describeChanges?: boolean;
   continuousSuggest?: boolean;
   directDialog?: boolean;
   bundleUsage?: BundleUsage;
@@ -128,6 +130,9 @@ function formatSection(): string[] {
   ];
 }
 
+/** Pokyn k popisům změn; jde do úkolu, jen když je volba zapnutá (instrukce agenta v Copilotu ho nemají). */
+const CHANGE_NOTES = 'CHANGE NOTES are ON: right after every <write>, <edit>, <move> and <delete> add <change title="the change in a few words" risk="low|medium|high" step="review step">what changed and why, one to three sentences</change>. The user reads the notes next to the diff; the same step text groups changes into one step of the review, in the order the steps first appear.';
+
 function rulesSection(o: PromptOptions, short: boolean): string[] {
   const kb = Math.round(o.replyMaxChars / 1000);
   const rules: string[] = [];
@@ -172,6 +177,7 @@ function rulesSection(o: PromptOptions, short: boolean): string[] {
       'DIRECT DIALOGUE: the user reads this chat and may answer or clarify in plain text here. Ask with <ask> inside the block; when the user then writes to you directly, start your next block with <dialog from="user">their message verbatim</dialog> so the program records it.',
     );
   }
+  if (o.describeChanges) rules.push(CHANGE_NOTES);
   if (o.continuousSuggest) {
     rules.push("When you notice something reusable (a repeated instruction, a safe command, a check to run after changes, a follow-up), add a rare, concrete <suggest>; it is never applied automatically.");
   }
@@ -225,6 +231,7 @@ export function buildAgentHeader(ctx: ProjectContext, opts: PromptOptions): stri
   parts.push(
     `You are Copy Agent (see your instructions): reply with ONE fenced block <${BLOCK} turn="N" session="S">…</${BLOCK}> with the actions, batch requests, keep files valid, split long replies into parts.` +
       (opts.planMode ? " PLAN MODE is ON: the first block must contain <plan>." : "") +
+      (opts.describeChanges ? " " + CHANGE_NOTES : "") +
       ` User language: "${opts.language}".`,
     "",
   );

@@ -206,6 +206,19 @@ export const TOOLS: ToolDef[] = [
     example: "<plan>\n- [x] Prozkoumat validace\n- [ ] Přidat isValidEmail\n  - [ ] utils/email.ts\n  - [ ] testy\n</plan>",
   },
   {
+    name: "change",
+    hasBody: true,
+    attrs: [
+      { name: "title", required: true, doc: "the change in a few words" },
+      { name: "risk", required: false, doc: "low (default) | medium | high" },
+      { name: "step", required: false, doc: "review step the change belongs to; the same text groups changes, steps are read in the order they first appear" },
+    ],
+    bodyDoc: "what changed and why, one to three sentences",
+    doc: "Describe for the reviewer the change made by the <write>, <edit>, <move> or <delete> right before it. Only when the task says CHANGE NOTES are ON.",
+    short: "reviewer's note on the change made right before it (only when CHANGE NOTES are ON)",
+    example: '<change title="Validace e-mailu" step="Formulář">Registrace odmítne adresu bez zavináče; dřív ji pustila na server.</change>',
+  },
+  {
     name: "suggest",
     hasBody: true,
     attrs: [
@@ -241,7 +254,7 @@ export const REQUIRED_ATTRS: Record<string, string[]> = Object.fromEntries(TOOLS
 /** Akce, které samy nic nedělají (poznámky): blok složený jen z nich je „jen poznámka“. */
 export const REMARK_TOOLS = new Set(["status", "dialog", "plan", "done", "think"]);
 /** Akce, které nemají výsledek v <copy-results> (jen mění stav kola). */
-export const SILENT_TOOLS = new Set(["status", "ask", "done", "dialog", "think"]);
+export const SILENT_TOOLS = new Set(["status", "ask", "done", "dialog", "think", "change"]);
 
 /** Akce rozpoznaná v odpovědi modelu. */
 export interface Action {

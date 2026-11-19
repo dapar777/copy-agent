@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import { Controller } from "../engine/Controller";
-import { cfg, CONFIG } from "../util";
+import { cfg, CONFIG, tryToRel } from "../util";
 
 /**
  * Panel: jeden souvislý proud (zadání, prompt, akce, výsledky, otázky, schvalování, změny, návrhy),
@@ -24,6 +24,7 @@ export class SidebarView implements vscode.WebviewViewProvider {
     controller.onDidChange(() => void this.push());
     controller.session.onDidChange(() => void this.push());
     controller.review.onDidChange(() => void this.push());
+    controller.review.onDidChangeSummary(() => void this.push());
   }
 
   setBadge(value: number, tooltip: string): void {
@@ -204,7 +205,16 @@ export class SidebarView implements vscode.WebviewViewProvider {
       target: cfg<string>("target", "copilot-agent"),
       delivery: cfg<string>("bundle.delivery", "text"),
       approvals: { mode: c.approvals.mode, pending: c.approvals.pendingRequests, history: c.approvals.history.slice(-8), patterns: c.approvals.allowPatterns() },
-      review: c.review.pendingFiles.map((f) => ({ path: f.path, kind: f.kind, hunks: hunks.filter((h) => h.path === f.path).length })),
+      review: {
+        // stav review z rozšíření Review změn (kroky plánu, schválené kusy); bez něj jen soubory a jejich změny
+        tool: c.review.usesReviewTool,
+        wanted: cfg<string>("review.tool", "review-zmen") === "review-zmen",
+        summary: c.review.summary ? { ...c.review.summary, soubory: c.review.summary.soubory.map((f) => ({ ...f, path: tryToRel(vscode.Uri.file(f.soubor)) })) } : undefined,
+        files: c.review.pendingFiles.map((f) => {
+          const mine = hunks.filter((h) => h.path === f.path);
+          return { path: f.path, kind: f.kind, hunks: mine.length, plus: mine.reduce((n, h) => n + h.hunk.newLines.length, 0), minus: mine.reduce((n, h) => n + h.hunk.oldLines.length, 0) };
+        }),
+      },
       commands: c.commands().map((x) => ({ name: x.name, kind: x.kind, description: x.description })),
       files: files.version !== this.filesSentVersion ? files.list : undefined,
       editor: c.editorInfo(),
@@ -259,6 +269,16 @@ export class SidebarView implements vscode.WebviewViewProvider {
   .card { padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); font-size: 12px; }
   .card .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 2px 0; } .card .path { flex: 1; font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .card .path.clickable { cursor: pointer; } .card .path.clickable:hover { color: var(--vscode-textLink-foreground, var(--info)); text-decoration: underline; }
+  /* přehled změn: stejné prvky jako plán revize v rozšíření Review změn */
+  .rvh { display: flex; align-items: baseline; gap: 8px; } .rvh b { font-size: 13px; } .muted { color: var(--muted); font-size: 11px; }
+  .rvbar { height: 3px; border-radius: 2px; background: var(--border); margin: 6px 0 4px; overflow: hidden; } .rvbar i { display: block; height: 100%; background: var(--ok); }
+  .rvrow { display: flex; align-items: center; gap: 6px; min-height: 24px; padding: 1px 0; } .rvrow .nm, .rvrow .path { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rvrow .num { width: 18px; height: 18px; flex: none; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 10px; font-weight: 600; background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); }
+  .rvrow.ok .num { background: color-mix(in srgb, var(--ok) 25%, transparent); color: var(--ok); } .rvrow.ok .nm, .rvrow.ok .path { color: var(--muted); }
+  .rvrow .st { width: 14px; flex: none; text-align: center; color: var(--muted); } .rvrow .cnt { color: var(--muted); font-size: 11px; flex: none; }
+  .rvrow .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--vscode-charts-red, var(--err)); }
+  .pm { font-family: var(--mono); font-size: 11px; flex: none; } .pm .p { color: var(--ok); font-weight: 600; } .pm .m { color: var(--err); font-weight: 600; margin-left: 4px; }
+  .rvsep { margin-top: 6px; font-size: 10px; text-transform: uppercase; letter-spacing: .4px; color: var(--muted); } .rvf { margin-top: 4px; }
   .sheet { margin: 0 10px 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
   .sheet .title { font-weight: 600; display: flex; align-items: center; gap: 6px; } .sheet .sub { color: var(--muted); font-size: 11px; } .sheet .btns { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
   .msg { border-radius: 10px; padding: 8px 10px; border: 1px solid var(--border); background: var(--card); font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; }
@@ -379,7 +399,7 @@ export class SidebarView implements vscode.WebviewViewProvider {
   };
   const ic = (name, cls) => '<svg class="ic' + (cls ? " " + cls : "") + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[name] || "") + "</svg>";
   for (const el of document.querySelectorAll("[data-ic]")) el.innerHTML = ic(el.dataset.ic) + (el.dataset.label ? " " + el.dataset.label : "");
-  let state = { items: [], commands: [], approvals: { mode: "ask", pending: [], history: [] }, review: [], log: [] };
+  let state = { items: [], commands: [], approvals: { mode: "ask", pending: [], history: [] }, review: { files: [] }, log: [] };
   let wasAsking = false;
   function md(text) {
     const lines = String(text ?? "").split("\\n"); let html = ""; let inList = false; let inPre = false; let pre = [];
@@ -496,10 +516,21 @@ export class SidebarView implements vscode.WebviewViewProvider {
     for (const a of chat.querySelectorAll("a.floc")) a.onclick = (e) => { e.preventDefault(); send("openFile", { path: a.dataset.path, text: a.dataset.line || "", always: a.dataset.col || "" }); };
     if (stick) requestAnimationFrame(() => { chat.scrollTop = chat.scrollHeight; });
 
-    const rv = $("review"); rv.hidden = state.review.length === 0;
-    if (state.review.length) {
-      rv.innerHTML = "<div class='row'><b>Změny ke schválení (" + state.review.length + ")</b><span class='spacer'></span><button class='small primary' data-act='reviewNext'>Projít</button><button class='small' data-act='acceptAll'>Přijmout vše</button><button class='small' data-act='rejectAll'>Zamítnout vše</button></div>" +
-        state.review.map((p) => "<div class='row'><span class='path" + (p.kind !== "delete" ? " clickable' data-act='openDiff' data-path='" + esc(p.path) + "' title='Otevřít diff: " + esc(p.path) : "' title='" + esc(p.path)) + "'>" + (p.kind === "create" ? "＋" : p.kind === "delete" ? "－" : "～") + " " + esc(p.path) + " <span class='badge'>" + p.hunks + "</span></span><button class='small' data-act='acceptFile' data-path='" + esc(p.path) + "'>✓</button><button class='small' data-act='rejectFile' data-path='" + esc(p.path) + "'>✗</button>" + (p.kind !== "delete" ? "<button class='small' data-act='openDiff' data-path='" + esc(p.path) + "'>diff</button>" : "") + "</div>").join("");
+    // Přehled změn ve stejné podobě jako plán revize v rozšíření Review změn: kroky plánu (když je model
+    // popsal), soubory se stavem, počtem řádků a kolik kusů je schváleno. Kliknutí otevře review na místě.
+    const R = state.review, rv = $("review"); rv.hidden = !R.files.length;
+    if (R.files.length) {
+      const sum = R.summary, sign = { create: "＋", pridan: "＋", delete: "－", smazan: "－" };
+      const pm = (a, b) => "<span class='pm'>" + (a ? "<b class='p'>+" + a + "</b>" : "") + (b ? "<b class='m'>−" + b + "</b>" : "") + "</span>";
+      const fileRow = (f) => "<div class='rvrow file" + (f.total && f.done === f.total ? " ok" : "") + "'><span class='st'>" + (sign[f.kind] || "～") + "</span><span class='path clickable' data-act='openDiff' data-path='" + esc(f.path) + "' title='" + esc(f.path) + (R.tool ? "\\nOtevřít v Review změn" : "\\nOtevřít diff") + "'>" + esc(f.path) + "</span>" + pm(f.plus, f.minus) +
+        (sum ? "<span class='cnt' title='schválené kusy'>" + f.done + "/" + f.total + "</span>" : "<span class='cnt' title='změn v souboru'>" + f.total + "</span>") +
+        "<button class='small' data-act='acceptFile' data-path='" + esc(f.path) + "' title='Přijmout změny v souboru'>✓</button><button class='small' data-act='rejectFile' data-path='" + esc(f.path) + "' title='Zamítnout změny v souboru'>✗</button></div>";
+      const files = sum ? sum.soubory.map((f) => ({ path: f.path || f.cesta, kind: f.stav, plus: f.plus, minus: f.minus, done: f.schvaleno, total: f.kusy })) : R.files.map((f) => ({ path: f.path, kind: f.kind, plus: f.plus, minus: f.minus, done: 0, total: f.hunks }));
+      const head = sum
+        ? "<div class='rvh'><b>Plán revize</b><span class='muted'>" + sum.schvaleno + " ze " + sum.kusy + " schváleno</span><span class='spacer'></span><button class='small primary' data-act='reviewNext' title='Otevřít změny v rozšíření Review změn'>Otevřít review</button></div><div class='rvbar'><i style='width:" + (sum.kusy ? Math.round(sum.schvaleno / sum.kusy * 100) : 0) + "%'></i></div>"
+        : "<div class='rvh'><b>Změny ke schválení</b><span class='muted'>" + R.files.length + (R.files.length === 1 ? " soubor" : R.files.length < 5 ? " soubory" : " souborů") + "</span><span class='spacer'></span><button class='small primary' data-act='reviewNext'>Projít</button></div>";
+      const steps = sum && sum.maAgenta ? sum.kroky.map((k) => "<div class='rvrow" + (k.kusy && k.schvaleno === k.kusy ? " ok" : "") + "'><span class='num'>" + (k.kusy && k.schvaleno === k.kusy ? "✓" : k.krok) + "</span><span class='nm' title='" + esc(k.nazev) + "'>" + esc(k.nazev) + "</span>" + (k.riziko === "vysoke" ? "<span class='dot' title='vysoké riziko'></span>" : "") + "<span class='cnt'>" + k.schvaleno + "/" + k.kusy + "</span></div>").join("") + "<div class='rvsep'>Soubory</div>" : "";
+      rv.innerHTML = head + steps + files.map(fileRow).join("") + "<div class='row rvf'>" + (R.tool || !R.wanted ? "" : "<span class='muted'>Rozšíření Review změn není nainstalované, změny se procházejí v editoru.</span>") + "<span class='spacer'></span><button class='small' data-act='acceptAll'>Přijmout vše</button><button class='small' data-act='rejectAll'>Zamítnout vše</button></div>";
       for (const x of rv.querySelectorAll("[data-act]")) x.onclick = onAct;
     }
     $("hint").textContent = !active ? "Enter odešle, / příkazy a skilly, # odkaz na soubor" : s.state === "awaitingUser" ? "Napište odpověď pro model a odešlete Enterem" : s.state === "waitingForReply" ? "Poznámky napsané teď se přiloží k dalšímu promptu; vložená odpověď modelu se rozpozná sama" : s.state === "done" ? "Další úkol, nebo /suggest" : "";
