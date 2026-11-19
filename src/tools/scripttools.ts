@@ -3,6 +3,7 @@ import { createHash } from "crypto";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
+import type { Host } from "../host/Host";
 import { terminate, workspaceEnv } from "../host/spawn";
 import type { PromptTool } from "../protocol/prompt";
 import { STATE_DIR } from "../protocol/roots";
@@ -73,7 +74,10 @@ export interface ScriptTool {
   dir: string;
   /** absolutní cesta k tool.json */
   file: string;
-  scope: "project" | "global";
+  /** builtin = součást rozšíření, běží v jeho procesu (viz index/builtin.ts) */
+  scope: "project" | "global" | "builtin";
+  /** vestavěný nástroj: funkce místo skriptu; nic se nespouští a neschvaluje */
+  builtin?: (args: Record<string, unknown>, ctx: { host: Host }) => Promise<string>;
   /** chyby v tool.json; takový nástroj se modelu nenabízí ani nespustí */
   errors: string[];
 }
@@ -646,12 +650,27 @@ export async function invokeTool(
   tool: ScriptTool,
   input: Record<string, unknown>,
   fromAttrs: Set<string>,
-  ctx: { workspace: string; roots: string[]; signal?: AbortSignal; source: CallRecord["source"] },
+  ctx: { workspace: string; roots: string[]; signal?: AbortSignal; source: CallRecord["source"]; host?: Host },
 ): Promise<{ status: "ok" | "error" | "denied"; args: Record<string, unknown>; text: string; response?: CallResponse; rejected?: string[] }> {
   const { args, errors } = checkArgs(tool.inputSchema, input, fromAttrs);
   if (errors.length) return { status: "error", args, text: "", rejected: errors };
   const record = (status: CallRecord["status"], ms: number, preview: string) =>
     tools.onCall?.({ tool: tool.name, args, status, ms, at: new Date().toISOString(), preview: preview.slice(0, 600), source: ctx.source });
+  if (tool.builtin) {
+    // vestavěný nástroj: běží v procesu rozšíření, jen čte, neschvaluje se
+    const started = Date.now();
+    let response: CallResponse;
+    try {
+      if (!ctx.host) throw new Error("built-in tools need the workspace host");
+      const limit = new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`no answer within ${tool.timeout} s`)), tool.timeout * 1000).unref?.());
+      const text = await Promise.race([tool.builtin(args, { host: ctx.host }), limit]);
+      response = { status: "ok", text, durationMs: Date.now() - started, exit: 0, timedOut: false, interrupted: false };
+    } catch (e) {
+      response = { status: "error", text: (e as Error).message, durationMs: Date.now() - started, exit: 1, timedOut: false, interrupted: false };
+    }
+    record(response.status, response.durationMs, response.text);
+    return { status: response.status, args, text: response.text, response };
+  }
   if (!(await tools.gate.allow(tool, args))) {
     record("denied", 0, "");
     return { status: "denied", args, text: "The user declined to run this tool." };

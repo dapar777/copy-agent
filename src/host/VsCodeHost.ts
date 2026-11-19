@@ -2,6 +2,7 @@ import * as path from "path";
 import * as vscode from "vscode";
 import { DEFAULT_EXCLUDES, parseGitignoreNames } from "../protocol/text";
 import { canonicalRel, splitGlob } from "../protocol/roots";
+import type { WorkspaceIndex } from "../index/WorkspaceIndex";
 import { ApprovalService } from "../safety/Approvals";
 import { FileEncoding } from "../tools/encoding";
 import { cfg, CONFIG, fileEncodingOf, fileExists, readText, resolveInWorkspace, tryToRel, workspaceFolders, workspaceName, workspaceRoot, writeText } from "../util";
@@ -15,20 +16,28 @@ const SEV = ["error", "warning", "info", "hint"];
 export class VsCodeHost implements Host {
   /** cache seznamu souborů (findFiles je drahé): obnova nejvýš po 3 s nebo při změně souborů */
   private filesCache: { at: number; key: string; list: string[] } | undefined;
-  private readonly watcher: vscode.FileSystemWatcher;
+  private readonly watcher: vscode.FileSystemWatcher | undefined;
 
   constructor(
     private readonly output: vscode.OutputChannel,
     private readonly approvals: ApprovalService,
+    /** index workspace (sdílený, žije déle než host); bez něj se soubory hledají přes findFiles */
+    private readonly indexOf: () => WorkspaceIndex | undefined = () => undefined,
   ) {
-    this.watcher = vscode.workspace.createFileSystemWatcher("**/*", false, true, false);
-    const invalidate = () => (this.filesCache = undefined);
-    this.watcher.onDidCreate(invalidate);
-    this.watcher.onDidDelete(invalidate);
+    if (!this.indexOf()) {
+      this.watcher = vscode.workspace.createFileSystemWatcher("**/*", false, true, false);
+      const invalidate = () => (this.filesCache = undefined);
+      this.watcher.onDidCreate(invalidate);
+      this.watcher.onDidDelete(invalidate);
+    }
+  }
+
+  get index(): WorkspaceIndex | undefined {
+    return this.indexOf();
   }
 
   dispose(): void {
-    this.watcher.dispose();
+    this.watcher?.dispose();
   }
 
   get workspaceName(): string {
@@ -66,24 +75,34 @@ export class VsCodeHost implements Host {
     return fileEncodingOf(resolveInWorkspace(rel));
   }
 
-  writeFile(rel: string, text: string): Promise<void> {
-    return writeText(resolveInWorkspace(rel), text);
+  // Vlastní zápisy se indexu hlásí hned: sledování souborů je hlásí taky, ale se zpožděním, a další
+  // akce téhož bloku (hledání, výpis) už musí vidět nový stav.
+  async writeFile(rel: string, text: string): Promise<void> {
+    const uri = resolveInWorkspace(rel);
+    await writeText(uri, text);
+    this.index?.touch(uri.fsPath);
   }
 
   async appendFile(rel: string, text: string): Promise<void> {
     const uri = resolveInWorkspace(rel);
     const current = (await fileExists(uri)) ? await readText(uri) : "";
     await writeText(uri, current + text);
+    this.index?.touch(uri.fsPath);
   }
 
   async deleteFile(rel: string): Promise<void> {
-    await vscode.workspace.fs.delete(resolveInWorkspace(rel));
+    const uri = resolveInWorkspace(rel);
+    await vscode.workspace.fs.delete(uri);
+    this.index?.touch(uri.fsPath);
   }
 
   async moveFile(from: string, to: string): Promise<void> {
+    const src = resolveInWorkspace(from);
     const dest = resolveInWorkspace(to);
     await vscode.workspace.fs.createDirectory(vscode.Uri.file(path.dirname(dest.fsPath)));
-    await vscode.workspace.fs.rename(resolveInWorkspace(from), dest, { overwrite: false });
+    await vscode.workspace.fs.rename(src, dest, { overwrite: false });
+    this.index?.touch(src.fsPath);
+    this.index?.touch(dest.fsPath);
   }
 
   get folders(): { name: string; path: string }[] {
@@ -92,6 +111,8 @@ export class VsCodeHost implements Host {
 
   /** Soubory ve všech složkách workspace; úplný seznam je v cache, globy se filtrují lokálně. */
   async listFiles(glob: string, max = 5000): Promise<string[]> {
+    const index = this.index;
+    if (index) return index.match(glob, max);
     const all = await this.allFiles();
     if (glob === "**/*" || glob === "**") return all.slice(0, max);
     const { globToRegExp } = await import("../protocol/text");
@@ -132,10 +153,15 @@ export class VsCodeHost implements Host {
     return out;
   }
 
-  run(command: string, cwdRel: string, timeoutMs: number, probeMs?: number, signal?: AbortSignal): Promise<RunResult> {
+  async run(command: string, cwdRel: string, timeoutMs: number, probeMs?: number, signal?: AbortSignal): Promise<RunResult> {
     const cwd = cwdRel && cwdRel !== "." ? resolveInWorkspace(cwdRel).fsPath : workspaceRoot().fsPath;
     const wsFile = vscode.workspace.workspaceFile?.scheme === "file" ? vscode.workspace.workspaceFile.fsPath : undefined;
-    return spawnCommand(command, cwd, timeoutMs, probeMs, signal, workspaceEnv(workspaceFolders().map((f) => f.fsPath), wsFile));
+    try {
+      return await spawnCommand(command, cwd, timeoutMs, probeMs, signal, workspaceEnv(workspaceFolders().map((f) => f.fsPath), wsFile));
+    } finally {
+      // příkaz mohl soubory vytvořit, změnit i smazat: index si před dalším dotazem projde disk
+      this.index?.markStale();
+    }
   }
 
   async diagnostics(onlyRel?: string, maxLines = 60): Promise<string> {
@@ -157,6 +183,33 @@ export class VsCodeHost implements Host {
     }
     if (total > lines.length) lines.push(`… (${total - lines.length} more)`);
     return lines.join("\n");
+  }
+
+  /**
+   * Diagnostika po změně souborů. Místo pevného čekání sleduje, kdy ji jazykové servery přepočítají:
+   * skončí 300 ms po poslední změně diagnostiky, hned po 800 ms, když se neozval žádný server
+   * (soubory bez jazykového serveru, např. SQL), a nejpozději za 2,5 s.
+   */
+  async diagnosticsSettled(onlyRel?: string): Promise<string> {
+    await new Promise<void>((resolve) => {
+      let quiet: NodeJS.Timeout | undefined;
+      let seen = false;
+      const timers: NodeJS.Timeout[] = [];
+      const done = () => {
+        sub.dispose();
+        for (const t of timers) clearTimeout(t);
+        if (quiet) clearTimeout(quiet);
+        resolve();
+      };
+      const sub = vscode.languages.onDidChangeDiagnostics(() => {
+        seen = true;
+        if (quiet) clearTimeout(quiet);
+        quiet = setTimeout(done, 300);
+      });
+      timers.push(setTimeout(done, 2500));
+      timers.push(setTimeout(() => !seen && done(), 800));
+    });
+    return this.diagnostics(onlyRel);
   }
 
   screenshot(rel: string, opts: { window?: string }): Promise<{ width: number; height: number; window?: string }> {

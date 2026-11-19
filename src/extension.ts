@@ -2,6 +2,7 @@ import * as vscode from "vscode";
 import { ClipboardBridge } from "./clipboard/ClipboardBridge";
 import { Controller } from "./engine/Controller";
 import { Session } from "./engine/Session";
+import { IndexService } from "./index/IndexService";
 import { ReviewManager, type RevertRequest } from "./review/ReviewManager";
 import { ApprovalService } from "./safety/Approvals";
 import { Checkpoint } from "./safety/Checkpoint";
@@ -17,6 +18,10 @@ export function activate(context: vscode.ExtensionContext): void {
   const controller = new Controller(session, review, clipboard, checkpoint, approvals);
   controller.builtinSkillsDir = vscode.Uri.joinPath(context.extensionUri, "skills").fsPath;
   controller.globalState = context.globalState;
+  // index workspace se staví hned po startu na pozadí, ať je první úkol už rychlý
+  const indexService = new IndexService(context.storageUri?.fsPath, (line) => controller.logIndex(line));
+  controller.indexService = indexService;
+  void indexService.index;
   controller.reloadSkills();
   const sidebar = new SidebarView(controller, context.extensionUri);
 
@@ -62,6 +67,12 @@ export function activate(context: vscode.ExtensionContext): void {
     controller,
     approvals,
     status,
+    indexService,
+    cmd("copyAgent.index.rebuild", () => {
+      indexService.reset(true);
+      void indexService.index;
+      void vscode.window.setStatusBarMessage("$(sync) Copy Agent: index workspace se staví znovu", 4000);
+    }),
     vscode.window.registerWebviewViewProvider(SidebarView.viewId, sidebar, { webviewOptions: { retainContextWhenHidden: true } }),
 
     cmd("copyAgent.newTask", async () => {

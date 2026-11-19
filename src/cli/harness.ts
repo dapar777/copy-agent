@@ -14,6 +14,7 @@ import { TurnEngine } from "../engine/TurnEngine";
 import { createSession, SessionData } from "../engine/SessionData";
 import { describeActions, describeResults, Transcript } from "../engine/Transcript";
 import { NodeHost } from "../host/NodeHost";
+import { BUILTIN_TOOLS } from "../index/builtin";
 import { buildAgentInstructions, DEFAULT_OPTIONS, splitPrompt } from "../protocol/prompt";
 import { BUILTIN_COMMANDS, composeTask, parseInput } from "../protocol/slash";
 import { STATE_DIR } from "../protocol/roots";
@@ -36,7 +37,8 @@ async function main(): Promise<void> {
     process.exit(2);
   }
   const rootAbs = path.resolve(root);
-  const host = new NodeHost(rootAbs, { autoConfirm: true, log: (l) => console.log("  " + l) });
+  // index se ukládá do .copy-agent: každé kolo je nový proces a jinak by se četlo všechno znovu
+  const host = new NodeHost(rootAbs, { autoConfirm: true, log: (l) => console.log("  " + l), indexFile: path.join(rootAbs, STATE_DIR, "index.bin") });
   const transcript = new Transcript(host);
   // headless: nástrojům se věří a volání se povolí (zaloguje se), stejně jako příkazy s autoConfirm
   const trust = new Map<string, string>();
@@ -52,7 +54,15 @@ async function main(): Promise<void> {
     autoContext: !rest.includes("--no-auto"),
     bundleInline: false,
     skills: () => loadSkills(rootAbs, path.join(__dirname, "..", "skills")),
-    tools: { list: () => loadScriptTools(rootAbs), gate, python: async () => (await runtimeInfo()).python?.command },
+    tools: {
+      // vlastní nástroje a vestavěné nad indexem (vlastní stejného jména má přednost)
+      list: () => {
+        const own = loadScriptTools(rootAbs);
+        return [...own, ...BUILTIN_TOOLS.filter((b) => !own.some((t) => t.name === b.name))];
+      },
+      gate,
+      python: async () => (await runtimeInfo()).python?.command,
+    },
   });
 
   const load = async (): Promise<SessionData> => JSON.parse(await host.readFile(STATE)) as SessionData;
@@ -69,6 +79,14 @@ async function main(): Promise<void> {
     if (attachments.length) console.log(`📎 attachments: ${attachments.join(", ")}`);
   };
 
+  try {
+    await dispatch();
+  } finally {
+    // uloží index (i rozpracovaný): další kolo je nový proces a čte jen to, co se změnilo
+    await host.index.dispose();
+  }
+
+  async function dispatch(): Promise<void> {
   switch (cmd) {
     case "start": {
       const skills = loadSkills(rootAbs, path.join(__dirname, "..", "skills"));
@@ -164,6 +182,7 @@ async function main(): Promise<void> {
     default:
       console.log(`unknown command ${cmd}`);
       process.exit(2);
+  }
   }
 }
 

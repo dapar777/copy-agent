@@ -135,6 +135,10 @@
       {
         "command": "copyAgent.review.revert",
         "title": "Copy Agent: Vrátit zamítnutý kus (volá Review změn)"
+      },
+      {
+        "command": "copyAgent.index.rebuild",
+        "title": "Copy Agent: Přestavět index workspace"
       }
     ],
     "menus": {
@@ -398,6 +402,29 @@
           "type": "boolean",
           "default": false,
           "description": "Model ke každé změně souboru rovnou připíše popis pro review (název, proč, riziko, krok plánu). Review změn je pak ukáže jako plán revize s popisy; bez toho se změny procházejí po blocích diffu bez popisů. Popisy prodlužují odpověď modelu."
+        },
+        "copyAgent.index.enabled": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Index workspace: tabulka souborů, otisk obsahu a definice (procedury, funkce, třídy) v paměti. Hledání (`<grep>`), výpisy souborů, výběr kontextu a svazky pak nečtou disk při každém dotazu; hledání přečte jen soubory, které hledaný text mohou obsahovat. Staví se na pozadí po startu a ukládá se do úložiště rozšíření, takže po restartu se čtou jen změněné soubory. Vypnuto = soubory se čtou z disku jako dřív (a hledání prohledá jen prvních 5 000 souborů)."
+        },
+        "copyAgent.index.cacheMb": {
+          "type": "number",
+          "default": 96,
+          "minimum": 8,
+          "maximum": 2048,
+          "description": "Kolik MB obsahu souborů smí index držet v paměti (bajty souborů, mimo haldu JavaScriptu). Soubory nad strop se při prohledávání všeho čtou z disku."
+        },
+        "copyAgent.index.exclude": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "description": "Další názvy složek a souborů, které index vynechá (k výchozím: node_modules, .git, .svn, dist, build, bin, obj… a položkám z .gitignore a files.exclude). Jen názvy nebo cesty od kořene, bez hvězdiček."
+        },
+        "copyAgent.tools.builtin": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Vestavěné nástroje nad indexem, které model volá akcí `<call>` a které odpoví hned, bez spouštění skriptu: `symbols` (kde je co definováno), `code` (tělo definice podle jména), `usages` (kde se identifikátor používá), `outline` (struktura souborů), `files` (soubory podle názvu). Vyžadují zapnutý index."
         },
         "copyAgent.tools.enabled": {
           "type": "boolean",

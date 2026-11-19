@@ -16,6 +16,8 @@ import { ensureVcsIgnore } from "../safety/VcsIgnore";
 import { addGlobalHook, appendAgentFeedback, appendGlobalInstructions, appendGlobalRule, readGlobalHooks, readGlobalInstructions, readGlobalRules, replaceGlobalHook, replaceGlobalRule } from "../skills/GlobalConfig";
 import { addHook, loadHooks, loadProjectHooks, saveProjectHooks } from "../skills/Hooks";
 import { loadSkills, saveScript, saveSkill } from "../skills/Skills";
+import { BUILTIN_TOOLS } from "../index/builtin";
+import type { IndexService } from "../index/IndexService";
 import { renderRefs, resolveRefs } from "../tools/refs";
 import { runtimeInfo } from "../tools/runtime";
 import { CallRecord, CallTools, callInput, invokeTool, loadScriptTools, parseManifest, parseToolSuggestion, saveToolFiles, ScriptTool, signature, ToolApproval, ToolGate, toolsBase } from "../tools/scripttools";
@@ -61,6 +63,8 @@ export class Controller implements vscode.Disposable {
   builtinSkillsDir?: string;
   /** úložiště rozšíření: pamatuje si, kterému obsahu nástrojů uživatel věří */
   globalState?: vscode.Memento;
+  /** index workspace (rychlé hledání a výpisy, vestavěné nástroje); žije po celou dobu běhu rozšíření */
+  indexService?: IndexService;
   /** poslední volání nástrojů (pro panel) */
   toolCalls: CallRecord[] = [];
   private gate: ToolGate | undefined;
@@ -137,11 +141,15 @@ export class Controller implements vscode.Disposable {
   /** Nástroje z projektu a z ~/.copy-agent/tools; vypnout jde nastavením copyAgent.tools.enabled. */
   loadTools(): ScriptTool[] {
     if (!cfg<boolean>("tools.enabled", true)) return [];
+    let own: ScriptTool[] = [];
     try {
-      return loadScriptTools(workspaceRoot().fsPath);
+      own = loadScriptTools(workspaceRoot().fsPath);
     } catch {
-      return [];
+      own = [];
     }
+    // vestavěné nástroje nad indexem; vlastní nástroj stejného jména má přednost
+    const builtin = cfg<boolean>("tools.builtin", true) && this.indexService?.index ? BUILTIN_TOOLS.filter((b) => !own.some((t) => t.name === b.name)) : [];
+    return [...own, ...builtin];
   }
 
   /**
@@ -178,6 +186,7 @@ export class Controller implements vscode.Disposable {
 
   /** Cesta k tool.json, jak ji zná panel i model (relativní, nebo `~/.copy-agent/…`). */
   toolRel(tool: ScriptTool): string {
+    if (tool.scope === "builtin") return "";
     return tool.scope === "global" ? (homeStateRelOf(tool.file) ?? tool.file) : (tryToRel(vscode.Uri.file(tool.file)) ?? tool.file);
   }
 
@@ -220,7 +229,7 @@ export class Controller implements vscode.Disposable {
       readOnly: t.readOnly,
       signature: t.errors.length ? t.name : signature(t),
       errors: t.errors,
-      trust: t.errors.length ? "invalid" : gate.status(t),
+      trust: t.errors.length ? "invalid" : t.builtin ? "builtin" : gate.status(t),
       path: this.toolRel(t),
       examples: t.examples.length,
       props: Object.entries(t.inputSchema.properties).map(([name, p]) => ({ name, type: p.type ?? "enum", enum: p.enum, required: t.inputSchema.required.includes(name), description: p.description ?? "", default: p.default })),
@@ -251,7 +260,7 @@ export class Controller implements vscode.Disposable {
     }
     const tools = this.callTools();
     for (const { input, fromAttrs } of runs) {
-      const r = await invokeTool(tools, tool, input, fromAttrs, { workspace: workspaceRoot().fsPath, roots: workspaceFolders().map((f) => f.fsPath), source: "user" });
+      const r = await invokeTool(tools, tool, input, fromAttrs, { workspace: workspaceRoot().fsPath, roots: workspaceFolders().map((f) => f.fsPath), source: "user", host: this.host ?? this.newEngine().host });
       const head = `Nástroj **${name}** ${JSON.stringify(r.args)}`;
       if (r.rejected) this.pushItem({ kind: "error", text: `${name}: argumenty neprošly kontrolou, nástroj se nespustil:\n${r.rejected.map((e) => "- " + e).join("\n")}\nPodpis: ${signature(tool)}` });
       else if (r.status === "denied") this.pushItem({ kind: "system", text: `${head}: spuštění zamítnuto.` });
@@ -267,10 +276,10 @@ export class Controller implements vscode.Disposable {
     const tools = this.loadTools();
     if (!tools.length) return "Žádné nástroje. Nový vytvoříte přes /tool-creator <název> <co má vracet> [--local]; složky .copy-agent/tools/ (projekt) a ~/.copy-agent/tools/ (globální).";
     const gate = this.toolGate();
-    const state = (t: ScriptTool) => (t.errors.length ? `CHYBA: ${t.errors[0]}` : { new: "zatím nespuštěn", changed: "změněn od povolení", ok: "povolen" }[gate.status(t)]);
+    const state = (t: ScriptTool) => (t.errors.length ? `CHYBA: ${t.errors[0]}` : t.builtin ? "běží v rozšíření" : { new: "zatím nespuštěn", changed: "změněn od povolení", ok: "povolen" }[gate.status(t)]);
     return [
       "Nástroje (model je volá akcí <call>; vyzkoušet jdou v panelu, ikona klíče):",
-      ...tools.map((t) => `- ${t.errors.length ? t.name : signature(t)} – ${t.description || "(bez popisu)"} [${t.scope === "global" ? "globální" : "projekt"}, ${t.readOnly ? "jen čte" : "mění data"}, ${state(t)}]`),
+      ...tools.map((t) => `- ${t.errors.length ? t.name : signature(t)} – ${t.description || "(bez popisu)"} [${t.scope === "global" ? "globální" : t.scope === "builtin" ? "vestavěný" : "projekt"}, ${t.readOnly ? "jen čte" : "mění data"}, ${state(t)}]`),
       "",
       "Nový nástroj: /tool-creator <název> <co má vracet> [--local]",
     ].join("\n");
@@ -323,6 +332,9 @@ export class Controller implements vscode.Disposable {
           return;
         case "status":
           this.pushItem({ kind: "system", text: this.describeStatus() });
+          return;
+        case "index":
+          this.pushItem({ kind: "system", text: this.indexService?.describe() ?? "Index workspace není k dispozici." });
           return;
         case "tools":
           this.reloadTools();
@@ -406,6 +418,10 @@ export class Controller implements vscode.Disposable {
     this.pushItem({ kind: "task", text: original ?? task, data: { planMode } });
     this.logLine(`▶ Nový úkol${planMode ? " (PLAN)" : ""}: ${task.split("\n")[0]}`);
     const engine = this.newEngine();
+    // nový úkol: index si na pozadí ověří disk (pojistka pro změny, které sledování souborů nezachytilo)
+    const index = this.indexService?.index;
+    index?.markStale();
+    void index?.ensureFresh().catch(() => undefined);
     await this.ensureVcsIgnore();
     await engine.archivePlan(previous);
     await this.transcript?.append({ session: s.id, kind: "task", text: task, data: { planMode } });
@@ -857,7 +873,9 @@ export class Controller implements vscode.Disposable {
           const all = [...(s.replyParts ?? []).flatMap((p) => p.actions), ...parsed.actions];
           this.pushItem({ kind: "actions", turn: s.turn, text: describeActions(all), data: all.map((a) => ({ tool: a.tool, target: a.attrs.path ?? a.attrs.pattern ?? a.attrs.title ?? a.attrs.from ?? a.attrs.tool ?? (a.tool === "run" ? (a.body ?? "").trim().slice(0, 120) : "") })) });
           await this.transcript?.append({ session: s.id, kind: "actions", turn: s.turn, text: describeActions(all) });
-          await this.checkpoint.take(s.turn);
+          // checkpoint (git stash) jen u bloku, který může něco změnit; čtecí kolo ho nepotřebuje
+          const mutating = all.some((a) => ["write", "edit", "move", "delete", "run"].includes(a.tool) || (a.tool === "call" && !this.loadTools().find((t) => t.name === (a.attrs.tool ?? "").trim().toLowerCase())?.readOnly));
+          if (mutating) await this.checkpoint.take(s.turn);
         }
         this.execAbort = new AbortController();
         let idx = 0;
@@ -952,7 +970,7 @@ export class Controller implements vscode.Disposable {
 
   private newEngine(): TurnEngine {
     this.host?.dispose();
-    const host = new VsCodeHost(this.output, this.approvals);
+    const host = new VsCodeHost(this.output, this.approvals, () => this.indexService?.index);
     this.host = host;
     this.transcript = new Transcript(host);
     const listener: ChangeListener = {
@@ -1099,6 +1117,13 @@ export class Controller implements vscode.Disposable {
     this.cts?.cancel();
     this.cts?.dispose();
     this.cts = undefined;
+  }
+
+  /** Zprávy indexu workspace do logu rozšíření (panel se kvůli nim nepřekresluje). */
+  logIndex(line: string): void {
+    this.output.appendLine(`[${new Date().toLocaleTimeString("cs-CZ")}] ${line}`);
+    this.log.push(line);
+    if (this.log.length > 300) this.log.shift();
   }
 
   private logLine(line: string): void {

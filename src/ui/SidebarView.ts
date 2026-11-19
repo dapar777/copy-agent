@@ -16,6 +16,18 @@ export class SidebarView implements vscode.WebviewViewProvider {
   private filesCache: { at: number; list: string[]; version: number } = { at: 0, list: [], version: 0 };
   private filesRefreshing = false;
   private filesSentVersion = -1;
+  /** změny ke schválení se pro každé překreslení nečtou z disku znovu: stačí po změně v review, jinak po 2 s */
+  private reviewVersion = 0;
+  private hunksMemo: { at: number; version: number; hunks: Awaited<ReturnType<Controller["review"]["pendingHunks"]>> } | undefined;
+
+  private async pendingHunksCached(): Promise<Awaited<ReturnType<Controller["review"]["pendingHunks"]>>> {
+    const m = this.hunksMemo;
+    if (m && m.version === this.reviewVersion && Date.now() - m.at < 2000) return m.hunks;
+    const version = this.reviewVersion;
+    const hunks = await this.controller.review.pendingHunks();
+    this.hunksMemo = { at: Date.now(), version, hunks };
+    return hunks;
+  }
 
   constructor(
     private readonly controller: Controller,
@@ -23,7 +35,10 @@ export class SidebarView implements vscode.WebviewViewProvider {
   ) {
     controller.onDidChange(() => void this.push());
     controller.session.onDidChange(() => void this.push());
-    controller.review.onDidChange(() => void this.push());
+    controller.review.onDidChange(() => {
+      this.reviewVersion++;
+      void this.push();
+    });
     controller.review.onDidChangeSummary(() => void this.push());
   }
 
@@ -180,7 +195,7 @@ export class SidebarView implements vscode.WebviewViewProvider {
   private async doPush(): Promise<void> {
     if (!this.view) return;
     const c = this.controller;
-    const hunks = c.review.pendingFiles.length ? await c.review.pendingHunks() : [];
+    const hunks = c.review.pendingFiles.length ? await this.pendingHunksCached() : [];
     const files = await this.workspaceFilesCached();
     const s = c.session.current;
     const state = {
@@ -696,7 +711,8 @@ export class SidebarView implements vscode.WebviewViewProvider {
     $("exCount").textContent = list.length ? "· " + list.length : "";
   }
   let toolsOpen = false; let toolsKey = ""; const openTools = new Set();
-  const TRUST = { ok: ["povolen", "ok"], new: ["zatím nespuštěn", ""], changed: ["změněn od povolení", "warn"], invalid: ["chyba v tool.json", "err"] };
+  const TRUST = { ok: ["povolen", "ok"], new: ["zatím nespuštěn", ""], changed: ["změněn od povolení", "warn"], invalid: ["chyba v tool.json", "err"], builtin: ["běží v rozšíření", "ok"] };
+  const SCOPE = { global: "globální", project: "projekt", builtin: "vestavěný" };
   const SOURCE = { model: "model", example: "příklad", user: "vy" };
   function toolField(t, p) {
     const at = ' data-targ="' + esc(t.name) + '" data-name="' + esc(p.name) + '"';
@@ -714,8 +730,8 @@ export class SidebarView implements vscode.WebviewViewProvider {
         const body = t.errors.length
           ? '<div class="note err">' + t.errors.map(esc).join("<br>") + '</div><div class="btns"><button class="small ghost" data-tool-open="' + esc(t.path) + '">tool.json</button></div>'
           : t.props.map((p) => '<label class="targ"><span>' + esc(p.name) + (p.required ? " *" : "") + "</span>" + toolField(t, p) + (p.description ? '<span class="sub">' + esc(p.description) + "</span>" : "") + "</label>").join("") +
-            '<div class="btns"><button class="small primary" data-tool-run="' + esc(t.name) + '">Spustit</button>' + (t.examples ? '<button class="small" data-tool-ex="' + esc(t.name) + '">Příklady (' + t.examples + ")</button>" : "") + '<button class="small ghost" data-tool-open="' + esc(t.path) + '">tool.json</button></div>';
-        return '<details class="tool" data-tool="' + esc(t.name) + '"' + (openTools.has(t.name) ? " open" : "") + "><summary><b>" + esc(t.name) + '</b><span class="badge">' + (t.scope === "global" ? "globální" : "projekt") + '</span><span class="badge">' + (t.readOnly ? "jen čte" : "mění data") + '</span><span class="badge ' + tr[1] + '">' + tr[0] + "</span></summary>" +
+            '<div class="btns"><button class="small primary" data-tool-run="' + esc(t.name) + '">Spustit</button>' + (t.examples ? '<button class="small" data-tool-ex="' + esc(t.name) + '">Příklady (' + t.examples + ")</button>" : "") + (t.path ? '<button class="small ghost" data-tool-open="' + esc(t.path) + '">tool.json</button>' : "") + "</div>";
+        return '<details class="tool" data-tool="' + esc(t.name) + '"' + (openTools.has(t.name) ? " open" : "") + "><summary><b>" + esc(t.name) + '</b><span class="badge">' + (SCOPE[t.scope] || t.scope) + '</span><span class="badge">' + (t.readOnly ? "jen čte" : "mění data") + '</span><span class="badge ' + tr[1] + '">' + tr[0] + "</span></summary>" +
           '<div class="sub">' + esc(t.description) + (t.output ? " → " + esc(t.output) : "") + '</div><code class="sig">' + esc(t.signature) + "</code>" + body + "</details>";
       }).join("") : '<div class="sub">Žádné nástroje. Vytvoříte je přes <code>/tool-creator název k čemu je</code>; ukládají se do .copy-agent/tools/ (projekt) nebo ~/.copy-agent/tools/ (globální).</div>';
       for (const d of $("toolList").querySelectorAll("details[data-tool]")) d.ontoggle = () => { if (d.open) openTools.add(d.dataset.tool); else openTools.delete(d.dataset.tool); };

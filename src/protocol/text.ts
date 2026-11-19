@@ -98,6 +98,9 @@ export function stripAnsi(s: string): string {
   return s.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "");
 }
 
+/** Přípony souborů, které nejsou text (nečtou se do svazků, indexu ani při hledání). */
+export const BINARY_EXT = /\.(png|jpe?g|gif|bmp|ico|webp|svgz|pdf|zip|gz|tgz|7z|rar|jar|exe|dll|so|dylib|bin|dat|db|sqlite|woff2?|ttf|otf|eot|mp[34]|wav|ogg|mov|avi|lock|vsix|class|pyc|pyo|o|obj|lib|a|pdb|xlsx?|xlsm|docx?|pptx?|msi|iso|dmp)$/i;
+
 export const DEFAULT_EXCLUDES = [
   "node_modules", ".git", "dist", "out", "build", ".copy-agent", ".whisper", "coverage", ".next", "target",
   "__pycache__", ".venv", "venv", ".pytest_cache", ".mypy_cache", "bin", "obj", ".idea",

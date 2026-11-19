@@ -7,7 +7,7 @@ import { applySection } from "../protocol/section";
 import { OK_RUN_OUTPUT_MAX } from "../protocol/text";
 import { isProtectedPath } from "../safety/Policy";
 import { BundleOptions, toolBundle } from "./bundle";
-import { checkWrittenFile, renderIssues } from "./check";
+import { checkWrittenFiles, renderIssues } from "./check";
 import { toolDiagnostics } from "./diagnostics";
 import { describeEncodingEn, isPlainUtf8Lf } from "./encoding";
 import { toolGlob, toolLs, toolRead } from "./fs";
@@ -135,6 +135,7 @@ export class ToolRunner {
     this.lastChange = undefined;
     this.touchedTools = new Map();
     this.toolCache = undefined;
+    this.written = new Map();
     let i = 0;
     while (i < actions.length) {
       if (ctx.signal?.aborted) {
@@ -154,6 +155,7 @@ export class ToolRunner {
       const r = await this.timed(a, turn, outcome, ctx);
       if (r) outcome.results.push(r);
     }
+    await this.checkWritten();
     await this.tryChangedTools(actions, turn, outcome, ctx);
     return outcome;
   }
@@ -219,6 +221,7 @@ export class ToolRunner {
       roots: this.host.folders.map((f) => f.path),
       signal,
       source: example ? "example" : "model",
+      host: this.host,
     });
     const attrs = { ...head, ...echoArgs(r.args) };
     if (r.rejected) return { tool: "call", attrs, status: "error", output: `Arguments rejected, the tool did not run:\n${r.rejected.map((e) => "- " + e).join("\n")}\nSignature: ${signature(tool)}`, meta: { rejected: "arguments" } };
@@ -293,9 +296,9 @@ export class ToolRunner {
         case "diagnostics":
           return await toolDiagnostics(this.host, a.attrs);
         case "write":
-          return await this.checked(await this.write(a, turn, outcome));
+          return this.toCheck(await this.write(a, turn, outcome));
         case "edit":
-          return await this.checked(await this.edit(a, turn, outcome));
+          return this.toCheck(await this.edit(a, turn, outcome));
         case "move":
           return await this.move(a, turn, outcome);
         case "delete":
@@ -363,14 +366,36 @@ export class ToolRunner {
     return this.listener?.approve ? this.listener.approve(path, before, after) : true;
   }
 
-  /** Po zápisu soubor zkontroluje; neplatný soubor = neúspěšná akce. */
-  private async checked(r: ActionResult): Promise<ActionResult> {
-    if (r.status !== "ok" || !r.attrs.path) return r;
-    const issues = await checkWrittenFile(this.host, r.attrs.path);
-    if (!issues.length) return r;
-    const bad = issues.some((i) => i.severity === "error");
-    this.host.log(`${bad ? "✗" : "⚠"} check ${r.attrs.path}: ${issues.map((i) => i.message).join("; ")}`);
-    return { ...r, status: bad ? "error" : r.status, output: [r.output, renderIssues(r.attrs.path, issues)].filter(Boolean).join("\n"), meta: { ...r.meta, [bad ? "invalid" : "warning"]: "true" } };
+  /** Zapsané soubory ke kontrole: cesta → výsledek poslední akce, která soubor zapsala. */
+  private written = new Map<string, ActionResult>();
+
+  /** Zapamatuje zápis ke kontrole na konci bloku (viz checkWritten). */
+  private toCheck(r: ActionResult): ActionResult {
+    // zapsáno je i při částečně neúspěšném <edit> (některé hunky prošly); odmítnutý zápis soubor nezměnil
+    const wrote = r.status === "ok" || (r.tool === "edit" && r.meta?.hunks !== undefined && !String(r.meta.hunks).startsWith("0/"));
+    if (r.attrs.path && wrote) this.written.set(r.attrs.path, r);
+    return r;
+  }
+
+  /**
+   * Kontrola zapsaných souborů (zbytky protokolu, syntaxe) najednou po celém bloku: soubor se kontroluje
+   * jednou v konečném stavu, všechny souběžně a Python jedním spuštěním. Nález se připíše k výsledku
+   * poslední akce, která soubor zapsala; neplatný soubor = neúspěšná akce.
+   */
+  private async checkWritten(): Promise<void> {
+    if (!this.written.size) return;
+    const pending = this.written;
+    this.written = new Map();
+    const found = await checkWrittenFiles(this.host, [...pending.keys()]);
+    for (const [path, issues] of found) {
+      const r = pending.get(path);
+      if (!r) continue;
+      const bad = issues.some((i) => i.severity === "error");
+      this.host.log(`${bad ? "✗" : "⚠"} check ${path}: ${issues.map((i) => i.message).join("; ")}`);
+      if (bad) r.status = "error";
+      r.output = [r.output, renderIssues(path, issues)].filter(Boolean).join("\n");
+      r.meta = { ...r.meta, [bad ? "invalid" : "warning"]: "true" };
+    }
   }
 
   private markChanged(outcome: RunOutcome, change: ChangedFile): void {
