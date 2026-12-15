@@ -22,6 +22,8 @@ export function activate(context: vscode.ExtensionContext): void {
   const indexService = new IndexService(context.storageUri?.fsPath, (line) => controller.logIndex(line));
   controller.indexService = indexService;
   void indexService.index;
+  controller.builtinFlowsDir = vscode.Uri.joinPath(context.extensionUri, "flows").fsPath;
+  controller.flowWorkerPath = vscode.Uri.joinPath(context.extensionUri, "dist", "flow-worker.js").fsPath;
   controller.reloadSkills();
   const sidebar = new SidebarView(controller, context.extensionUri);
 

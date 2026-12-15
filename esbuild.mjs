@@ -29,10 +29,17 @@ const gen = await esbuild.context({
   entryPoints: ["src/cli/gen-instructions.ts"],
   outfile: "dist/gen-instructions.js",
 });
+// sandbox pro <flow>: samostatný proces, proto vlastní bundle
+const flowWorker = await esbuild.context({
+  ...common,
+  entryPoints: ["src/flow/worker.ts"],
+  outfile: "dist/flow-worker.js",
+});
 
+const all = [ext, harness, gen, flowWorker];
 if (watch) {
-  await Promise.all([ext.watch(), harness.watch(), gen.watch()]);
+  await Promise.all(all.map((c) => c.watch()));
 } else {
-  await Promise.all([ext.rebuild(), harness.rebuild(), gen.rebuild()]);
-  await Promise.all([ext.dispose(), harness.dispose(), gen.dispose()]);
+  await Promise.all(all.map((c) => c.rebuild()));
+  await Promise.all(all.map((c) => c.dispose()));
 }

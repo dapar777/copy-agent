@@ -71,6 +71,9 @@ export class Controller implements vscode.Disposable {
   toolCalls: CallRecord[] = [];
   private gate: ToolGate | undefined;
   private toolsCache: { at: number; list: ScriptTool[]; info: unknown[] } | undefined;
+  /** sandbox pro <flow> (dist/flow-worker.js) a vestavěná flow (flows/ v rozšíření); nastavuje extension.ts */
+  flowWorkerPath?: string;
+  builtinFlowsDir?: string;
   /** přiložit celou codebase k dalšímu úkolu (zaškrtávátko v panelu; výchozí z copyAgent.context.fullBundle) */
   fullBundle = true;
   private readonly configSub: vscode.Disposable;
@@ -347,6 +350,41 @@ export class Controller implements vscode.Disposable {
     ].join("\n");
   }
 
+  /**
+   * `/flow název klíč=hodnota …`: spustí uložené flow přímo, bez kola s modelem (stejná politika, review,
+   * schvalování). Bez argumentů vypíše knihovnu flow.
+   */
+  async runFlowCommand(text: string): Promise<void> {
+    workspaceRoot();
+    const engine = this.engine ?? this.newEngine();
+    const flows = engine.describeFlows();
+    const m = text.trim().match(/^(\S+)\s*(.*)$/s);
+    if (!m) {
+      this.pushItem({ kind: "system", text: flows.length ? "Uložená flow (spuštění: /flow název klíč=hodnota):\n" + flows.join("\n") : "Žádná uložená flow. Model je ukládá akcí <flow save=\"název\">, nebo je napište do .copy-agent/flows/<název>.js (// @doc, // @params)." });
+      return;
+    }
+    const s = this.session.current;
+    if (s && !["idle", "done", "awaitingUser", "waitingForReply"].includes(s.state)) {
+      this.pushItem({ kind: "system", text: "Flow jde spustit, až agent neprovádí akce." });
+      return;
+    }
+    const params: Record<string, string> = {};
+    for (const kv of m[2].matchAll(/(\w[\w.-]*)=("([^"]*)"|'([^']*)'|(\S+))/g)) params[kv[1]] = kv[3] ?? kv[4] ?? kv[5] ?? "";
+    this.pushItem({ kind: "system", text: `Spouštím flow „${m[1]}“${Object.keys(params).length ? " s parametry " + Object.entries(params).map(([k, v]) => `${k}=${v}`).join(", ") : ""}…` });
+    this.execAbort = new AbortController();
+    try {
+      const { result, outcome } = await engine.runFlowDirect(m[1], params, s?.turn ?? 0, this.execAbort.signal);
+      this.pushItem({ kind: result.status === "ok" ? "system" : "error", text: `Flow „${m[1]}“ → ${result.status}${result.meta ? ` (${Object.entries(result.meta).map(([k, v]) => `${k}=${v}`).join(", ")})` : ""}\n\n${result.output ?? ""}` });
+      for (const h of outcome.results) this.pushItem({ kind: h.status === "ok" ? "system" : "error", text: `hook ${h.attrs.run} → ${h.status}\n${(h.output ?? "").slice(0, 2000)}` });
+      if (outcome.changedPaths.length) this.pushItem({ kind: "info", text: `Flow změnilo: ${outcome.changedPaths.join(", ")} (ke schválení v review).`, data: { icon: "list-checks" } });
+      if (result.meta?.saved) this.reloadSkills();
+    } catch (e) {
+      this.pushItem({ kind: "error", text: `Flow selhalo: ${(e as Error).message}` });
+    } finally {
+      this.execAbort = undefined;
+    }
+  }
+
   /** Instrukce pro agenta v Copilotu (Teams) do schránky. */
   async copyAgentInstructions(): Promise<void> {
     const text = buildAgentInstructions({ language: cfg("prompt.language", "cs"), replyMaxChars: cfg("reply.maxChars", 9000), bundleUsage: cfg<BundleUsage>("bundle.usage", "encourage"), reviewBeforeDone: cfg<ReviewMode>("review.beforeDone", "auto") });
@@ -386,6 +424,9 @@ export class Controller implements vscode.Disposable {
           return;
         case "instructions":
           await this.copyAgentInstructions();
+          return;
+        case "flow":
+          await this.runFlowCommand(parsed.text);
           return;
         case "new":
           if (s && !["idle", "done"].includes(s.state)) this.abort();
@@ -1076,6 +1117,10 @@ export class Controller implements vscode.Disposable {
         fullContext: cfg<boolean>("context.fullBundle", true),
         scriptLanguage: cfg<ScriptLanguage>("scripts.language", "python"),
         tools: this.callTools(),
+        flowWorkerPath: this.flowWorkerPath,
+        flowMode: this.flowWorkerPath ? "child" : "inproc",
+        workspaceRoot: workspaceRoot().fsPath,
+        builtinFlowsDir: this.builtinFlowsDir,
       },
       listener,
     );

@@ -8,6 +8,7 @@
  *   harness status <root>
  *   harness instructions                                  → instrukce pro agenta v Copilotu
  */
+import * as fsSync from "fs";
 import * as fs from "fs/promises";
 import * as path from "path";
 import { TurnEngine } from "../engine/TurnEngine";
@@ -63,6 +64,10 @@ async function main(): Promise<void> {
       gate,
       python: async () => (await runtimeInfo()).python?.command,
     },
+    // flow: dětský proces, když je vedle harnessu zbuildovaný worker; jinak přímo v procesu
+    flowWorkerPath: fsSync.existsSync(path.join(__dirname, "flow-worker.js")) ? path.join(__dirname, "flow-worker.js") : undefined,
+    workspaceRoot: rootAbs,
+    builtinFlowsDir: path.join(__dirname, "..", "flows"),
   });
 
   const load = async (): Promise<SessionData> => JSON.parse(await host.readFile(STATE)) as SessionData;

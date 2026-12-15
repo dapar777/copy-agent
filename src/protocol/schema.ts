@@ -264,6 +264,30 @@ export const TOOLS: ToolDef[] = [
     example: '<suggest kind="rule" scope="global" title="Testy až po všech editech">Run tests once at the end of a turn, after all edits.</suggest>',
   },
   {
+    name: "flow",
+    hasBody: true,
+    attrs: [
+      { name: "use", required: false, doc: "run a saved flow by name instead of a body; other attributes become its params" },
+      { name: "save", required: false, doc: "after a successful run save the body under this name for reuse (<flow use=…>)" },
+      { name: "params", required: false, doc: 'with save: parameter names, e.g. "from,to"' },
+      { name: "doc", required: false, doc: "with save: one-line description" },
+      { name: "scope", required: false, doc: 'with save: "global" = every project (default this project)' },
+      { name: "timeout", required: false, doc: "seconds for the whole flow (default 300, max 1800)" },
+      { name: "dryRun", required: false, doc: '"true" = reads run, writes/commands are only listed' },
+    ],
+    bodyDoc:
+      "JavaScript run locally in a sandbox, in ONE turn, when the next step depends on data you do not have yet. Async API: " +
+      "read(path,{lines}) → text; exists(path); ls(path,depth) → entries; glob(pattern) → paths; grep(regex,{glob,flags,max}) → [{path,line,text}]; " +
+      "write(path,text,{force}); edit(path,[{search,replace}] or SEARCH/REPLACE text); move(from,to); remove(path); run(cmd,{cwd,timeout}) → {exit,output}; " +
+      "diagnostics(path?) → text; bundle(paths) → text; helpers unique, lines, head, tail, parseJSON, log(...); params.<name> for use=; " +
+      "`return` a compact value (the result shows a trace of every call, your log lines and the return value); `return needInput(question, [options])` pauses the task with a question. " +
+      "Writes, commands and paths obey the same rules and approvals as plain actions; budget 300 tool calls.",
+    doc: "Run a small program locally instead of a chain of read → wait → decide → edit turns.",
+    short:
+      "JavaScript run locally in ONE turn when the next step depends on data: await read/exists/ls/glob/grep/write/edit/move/remove/run/diagnostics/bundle, log(), params, return value (result = trace + log + return; return needInput(q,[opts]) asks the user); use=\"name\" runs a saved flow with attributes as params, save=\"name\" stores a successful body; same rules and approvals as actions",
+    example: '<flow timeout="300">\nconst hits = await grep("\\\\bisValidEmail\\\\b", { glob: "src/**/*.ts" });\nfor (const f of unique(hits.map(h => h.path))) {\n  await write(f, (await read(f)).replace(/\\bisValidEmail\\b/g, "validateEmail"));\n}\nconst t = await run("npm test", { timeout: 300 });\nreturn { files: unique(hits.map(h => h.path)), tests: t.exit === 0 ? "green" : tail(t.output, 40) };\n</flow>',
+  },
+  {
     name: "done",
     hasBody: true,
     attrs: [{ name: "reviewed", required: false, doc: '"true" after the review round the tool asks for' }],

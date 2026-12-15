@@ -24,6 +24,7 @@ export const BUILTIN_COMMANDS: SlashCommand[] = [
   { name: "index", kind: "builtin", description: "Stav indexu workspace (soubory, paměť, čtení z disku)" },
   { name: "bench", kind: "builtin", description: "Změřit rychlost výpisu souborů a hledání na tomto workspace, s indexem a bez" },
   { name: "instructions", kind: "builtin", description: "Zkopírovat instrukce pro agenta v Copilotu (Teams) do schránky" },
+  { name: "flow", kind: "builtin", description: "Spustit uložené flow bez modelu: /flow název klíč=hodnota … (bez argumentů vypíše seznam)" },
   { name: "help", kind: "builtin", description: "Nápověda k příkazům a stavům" },
 ];
 

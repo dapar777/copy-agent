@@ -1,6 +1,8 @@
 **
 !dist/extension.js
+!dist/flow-worker.js
 !skills/**
+!flows/**
 !copilot-agent/**
 !media/**
 !package.json

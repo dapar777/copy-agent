@@ -15,11 +15,11 @@ postavený znovu kolem Copilota v Teams; co se liší, je v [DESIGN.md](DESIGN.m
 
 ## Instalace
 
-1. Stáhněte `copy-agent-0.4.0.vsix` a `install.bat` do jedné složky (nebo naklonujte repo).
+1. Stáhněte `copy-agent-0.5.0.vsix` a `install.bat` do jedné složky (nebo naklonujte repo).
 2. Poklepejte na `install.bat`. Skript najde VS Code (potřeba 1.106 nebo novější kvůli panelu v pravém postranním panelu), nainstaluje balíček a ověří, že je vidět.
 3. Restartujte VS Code (nebo `Developer: Reload Window`).
 
-Ručně: `code --install-extension copy-agent-0.4.0.vsix --force`, nebo Extensions › „…“ › *Install from VSIX…*.
+Ručně: `code --install-extension copy-agent-0.5.0.vsix --force`, nebo Extensions › „…“ › *Install from VSIX…*.
 
 Potom si založte agenta v Copilotu podle [copilot-agent/NAVOD.md](copilot-agent/NAVOD.md): instrukce
 pro něj dostanete do schránky příkazem **Copy Agent: Zkopírovat instrukce pro agenta v Copilotu**
@@ -112,6 +112,16 @@ Když provádění akcí stojí na schválení příkazu, stavová karta zežlou
   (globální skilly a pravidla v `~/.copy-agent/`). Při startu úkolu se `.copy-agent/` a `AGENTS.md`
   automaticky doplní do `.gitignore` a do `svn:ignore` každé složky pod gitem či Subversion
   (`copyAgent.vcs.autoIgnore`).
+- **Flow: program místo řetězce kol.** Akce `<flow>` nese malý JavaScript, který rozšíření spustí lokálně
+  v odděleném procesu (sandbox bez přístupu k souborům a síti; jen nástroje agenta: `read`, `exists`,
+  `ls`, `glob`, `grep`, `write`, `edit`, `move`, `remove`, `run`, `diagnostics`, `bundle`). Model tak
+  v jednom kole přečte, rozhodne podle obsahu, upraví a ověří; zpět jde stopa volání, log a návratová
+  hodnota. Zápisy a příkazy jdou stejnými branami jako běžné akce (chráněné cesty, schvalování, review,
+  kontrola obsahu). `return needInput("otázka", ["A", "B"])` ukončí flow otázkou pro vás; `dryRun="true"`
+  zápisy a příkazy jen vypíše; limit 300 volání a `timeout`. Úspěšné flow jde uložit (`save="název"`,
+  `params`, `doc`, `scope="global"`) a příště volat `<flow use="název" param="…"/>`; uložená flow jsou
+  v `.copy-agent/flows/` (projekt) a `~/.copy-agent/flows/` (globální), vestavěná `project-map`,
+  `symbol-usages`, `change-everywhere`. Z panelu je spustíte bez modelu: `/flow název klíč=hodnota`.
 - **Plán** (`/plan` nebo automaticky u větších úkolů, `.copy-agent/plan.md`), **přímý dialog** (model se
   smí ptát přímo v chatu), **návrhy** (`/suggest`: skilly, skripty, pravidla, hooky, povolení, úkoly
   z průběhu; každý schválíte kartou), **hooky** (`.copy-agent/hooks.json`, běží po změně souborů),
@@ -175,7 +185,7 @@ Když provádění akcí stojí na schválení příkazu, stavová karta zežlou
 | Copy Agent: Projít změny, Přijmout / Zamítnout všechny změny | |
 
 Ovládací příkazy v panelu: `/plan`, `/suggest`, `/auto`, `/resend`, `/undo`, `/stop`, `/new`, `/status`,
-`/skills`, `/tools`, `/index`, `/bench`, `/instructions`, `/help`.
+`/skills`, `/tools`, `/flow`, `/index`, `/bench`, `/instructions`, `/help`.
 
 ## Nastavení
 

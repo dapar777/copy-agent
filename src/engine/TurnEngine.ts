@@ -87,6 +87,12 @@ export interface EngineOptions extends PromptOptions {
   runtime?: () => Promise<RuntimeInfo>;
   /** nástroje, které model volá akcí <call> */
   tools?: CallTools;
+  /** sandbox pro <flow>: cesta k dist/flow-worker.js (dětský proces) nebo inproc (testy, harness) */
+  flowWorkerPath?: string;
+  flowMode?: "child" | "inproc";
+  /** kořen workspace pro ukládání flow do .copy-agent/flows a složka vestavěných flow */
+  workspaceRoot?: string;
+  builtinFlowsDir?: string;
 }
 
 export interface InitialBundle {
@@ -109,8 +115,26 @@ export class TurnEngine {
     private readonly opts: EngineOptions,
     listener?: ChangeListener,
   ) {
-    this.runner = new ToolRunner(host, opts.resultMaxChars, listener, { inline: opts.bundleInline ?? true }, opts.skills, opts.tools);
+    this.runner = new ToolRunner(host, opts.resultMaxChars, listener, { inline: opts.bundleInline ?? true }, opts.skills, opts.tools, {
+      mode: opts.flowMode ?? (opts.flowWorkerPath ? "child" : "inproc"),
+      workerPath: opts.flowWorkerPath,
+      workspaceRoot: opts.workspaceRoot ?? host.folders[0]?.path,
+      builtinDir: opts.builtinFlowsDir,
+    });
     this.runner.runOutputMaxChars = runOutputLimit(opts);
+  }
+
+  /** Uložená flow (název, parametry, popis) pro prompt a panel. */
+  describeFlows(): string[] {
+    return this.runner.flows().describe();
+  }
+
+  /** Spustí uložené flow přímo z panelu (/flow název k=v), bez kola s modelem. */
+  async runFlowDirect(name: string, params: Record<string, string>, turn: number, signal?: AbortSignal): Promise<{ result: ActionResult; outcome: RunOutcome }> {
+    const outcome: RunOutcome = { results: [], timings: [], changedFiles: false, changedPaths: [], changes: [], statuses: [], dialog: [], suggestions: [] };
+    const result = await this.runner.runFlow({ tool: "flow", attrs: { use: name, ...params }, index: 0 }, turn, outcome, signal);
+    if (outcome.changedPaths.length) outcome.results.push(...(await runHooks(this.host, outcome.changedPaths)));
+    return { result, outcome };
   }
 
   /** Před novým úkolem odloží plán předchozího sezení (hotový smaže, rozpracovaný archivuje). */
@@ -173,6 +197,12 @@ export class TurnEngine {
     };
     if (active) ctx.active = active;
     if (skills?.length) ctx.skills = skills;
+    try {
+      const flows = this.describeFlows();
+      if (flows.length) ctx.flows = flows;
+    } catch {
+      /* bez knihovny flow */
+    }
     const diag = await this.host.diagnostics();
     if (diag) ctx.diagnostics = diag;
     if (task && this.opts.autoContext !== false) {
@@ -442,6 +472,13 @@ export class TurnEngine {
       ];
     }
     if (!ctx.signal?.aborted) outcome.results.push(...(await runHooks(this.host, outcome.changedPaths)));
+    // flow skončilo otázkou pro uživatele (return needInput(...)): kolo končí jako <ask>
+    const needInput = outcome.results.find((r) => r.tool === "flow" && r.meta?.needInput === "true");
+    if (needInput && outcome.question === undefined) {
+      outcome.question = (needInput.output ?? "").match(/question for the user: ([^\n]*)/)?.[1]?.replace(/\s*\[[^\]]*\]\s*$/, "") ?? "The flow needs your input.";
+      const opts = typeof needInput.meta?.options === "string" ? needInput.meta.options.split("|").filter(Boolean) : [];
+      if (opts.length) outcome.questionOptions = opts;
+    }
 
     const statusNote = outcome.statuses.join(" ") || undefined;
     const record: TurnRecord = {

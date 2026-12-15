@@ -57,6 +57,8 @@ export interface ProjectContext {
   globalInstructions?: string;
   rules?: string[];
   skills?: { name: string; description: string; scope?: "built-in" | "global" | "project" }[];
+  /** uložená flow (řádky „- název (params) [scope]: popis“) */
+  flows?: string[];
   /** obsah souborů, na které uživatel odkázal přes #soubor (blok už hotový) */
   refs?: string;
   /** automaticky vybrané soubory podle zadání (blok už hotový) */
@@ -193,6 +195,9 @@ function rulesSection(o: PromptOptions, short: boolean): string[] {
   if (o.bundleUsage === "prefer") rules.push("PREFER <bundle> whenever you need more than two files or do not yet know which files matter; keep <read> for one file or a line range.");
   else if (o.bundleUsage === "encourage" || o.bundleUsage === undefined) rules.push("Above about five files use one <bundle> instead of many <read>s.");
   else if (o.bundleUsage === "off") rules.push("Do not use <bundle>; request files with <read>.");
+  rules.push(
+    "FLOW INSTEAD OF A ROUND TRIP: whenever you would have to request data (grep hits, a file's content, a test result) and only then decide the next step, write a <flow> that reads, decides, edits and verifies locally in ONE turn and returns a compact result. Use plain actions for straight-line work.",
+  );
   rules.push("Prefer <edit> with small, unique SEARCH blocks; use <write> only for new files or full rewrites. Never repeat unchanged content.");
   rules.push(
     "After changing code, verify in the same turn: <run> tests/build, then <diagnostics/> last. Fix what comes back. LEAVE EVERY FILE VALID: the program checks syntax and protocol residue (CDATA, entities, hunk markers, fences); an invalid file is a failed action and blocks <done>.",
@@ -371,6 +376,9 @@ export function buildContext(ctx: ProjectContext): string {
     parts.push('When the task calls for one of them and its instructions are not in the task, get them with <skill name="…"/> (add args="…" for what would follow /name) and follow them in your next reply.', "");
   }
   if (ctx.tools?.length) parts.push(...toolsSection(ctx.tools));
+  if (ctx.flows?.length) {
+    parts.push('## Saved flows (run with <flow use="name" param="value"/>; write your own <flow> body for anything else)', "", ...ctx.flows, "");
+  }
   return parts.join("\n");
 }
 

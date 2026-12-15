@@ -1,4 +1,5 @@
 import type { ChangeNote } from "../review/changeset";
+import { FlowRunner, FlowRunnerOptions } from "../flow/FlowRunner";
 import { Host } from "../host/Host";
 import { applyHunks, parseHunks } from "../protocol/edit";
 import { STATE_DIR } from "../protocol/roots";
@@ -113,6 +114,8 @@ export class ToolRunner {
     private readonly skills?: () => SkillInfo[],
     /** nástroje pro <call> (seznam, schvalování); bez nich <call> hlásí, že žádné nejsou */
     private readonly tools?: CallTools,
+    /** sandbox pro <flow>: dětský proces (workerPath) nebo přímo v procesu; knihovna uložených flow */
+    private readonly flowOptions: FlowRunnerOptions = {},
   ) {}
 
   private lastChange: LastChange | undefined;
@@ -139,6 +142,26 @@ export class ToolRunner {
       return !!t && t.readOnly && !t.errors.length;
     }
     return READ_ONLY_TOOLS.has(a.tool) && a.tool !== "screenshot";
+  }
+
+  /** Knihovna flow (pro prompt a /flow). */
+  flows(): FlowRunner {
+    return new FlowRunner(this.host, async () => undefined, this.flowOptions);
+  }
+
+  /**
+   * Vykoná jednu akci mimo blok modelu (flow z panelu, nástroj uvnitř flow): stejná politika i review,
+   * výsledek se nezapisuje do výsledků kola.
+   */
+  execAction(a: Action, turn: number, outcome: RunOutcome, signal?: AbortSignal): Promise<ActionResult | undefined> {
+    this.normalizePaths(a);
+    return this.runOne(a, turn, outcome, signal);
+  }
+
+  /** Spustí <flow>: každé volání nástroje z JavaScriptu jde přes execAction (politika, schvalování, review). */
+  runFlow(a: Action, turn: number, outcome: RunOutcome, signal?: AbortSignal): Promise<ActionResult> {
+    const runner = new FlowRunner(this.host, (act, sig) => this.execAction(act, turn, outcome, sig), { ...this.flowOptions, log: (l) => this.host.log(l) });
+    return runner.run(a, signal);
   }
 
   async runAll(actions: Action[], turn: number, ctx: RunContext = {}): Promise<RunOutcome> {
@@ -327,6 +350,8 @@ export class ToolRunner {
           return await takeScreenshot(this.host, turn, a.index, { window: a.attrs.window, name: a.attrs.name });
         case "bundle":
           return await toolBundle(this.host, a.attrs, turn, a.index, this.bundleOptions);
+        case "flow":
+          return await this.runFlow(a, turn, outcome, signal);
         case "plan":
           return await this.plan(a, outcome);
         case "suggest":

@@ -52,6 +52,22 @@ Ideální průběh je **jedna odpověď**: model má celou codebase, udělá úp
   jiných zahazuje, preferuje blok s očekávaným kolem), odstraňuje ohrazení, dekóduje escapované
   značky, CDATA a entity, dorovnává zaměněné uzavírací tagy, a useknutou akci nikdy nevykoná.
 
+## 3b. Flow: model píše program, rozšíření ho provede
+
+Akce `<flow>` obrací poměr sil: místo řetězce „přečti → kolo → rozhodni → kolo → uprav → kolo → ověř“
+pošle model jeden JavaScript, který tu logiku obsahuje, a dostane jeden výsledek. Kód běží v dětském
+procesu (`dist/flow-worker.js`, Node s `--permission`, tedy bez souborového systému, sítě a spouštění
+procesů; starší Node bez modelu oprávnění jen v odděleném procesu), uvnitř `vm` kontextu bez `require`
+a `process`. Jediná cesta ke světu jsou nástroje agenta předávané po řádcích JSON přes stdio; každé
+volání jde přes `ToolRunner.execAction`, tedy stejnou politikou cest a příkazů, schvalováním, review
+zápisů a kontrolou obsahu jako běžná akce. Rozpočet: počet volání (300), čas (`timeout`), velikost
+výsledku. Výsledek = stopa volání („1. grep … → 3 hits in 2 files“), řádky `log()` a návratová
+hodnota; `needInput` ukončí kolo jako `<ask>`; `dryRun` zápisy a příkazy jen vypíše.
+
+Uložená flow (`save`/`use`, `.copy-agent/flows/`, `~/.copy-agent/flows/`, vestavěná `flows/`) dělají
+z úspěšného postupu znovupoužitelný nástroj s parametry (`// @params symbol, glob?`), který model volá
+jednou řádkou a uživatel z panelu přes `/flow`. Seznam flow je v promptu vedle skillů.
+
 ## 4. Doručení promptu (kroky)
 
 `Controller.buildSteps` rozdělí prompt na kroky: části textu podle `prompt.maxChars` a nakonec krok
@@ -97,6 +113,7 @@ src/
 ├── safety/                 Policy, Approvals, Checkpoint
 ├── index/                  WorkspaceIndex (tabulka souborů, otisky, symboly, mezipaměť), tokens, symbols, builtin (vestavěné nástroje), IndexService (VS Code)
 ├── skills/                 Skills (+ skripty), Hooks, GlobalConfig (~/.copy-agent)
+├── flow/                   sandbox (vm), worker (dětský proces), FlowRunner (nástroje, stopa, limity), library (uložená flow)
 ├── ui/                     SidebarView (webview)
 └── cli/                    harness (headless), gen-instructions (instrukce pro Copilot agenta)
 ```
