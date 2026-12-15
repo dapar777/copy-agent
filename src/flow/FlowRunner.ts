@@ -4,6 +4,7 @@ import { Host } from "../host/Host";
 import { Action, ActionResult } from "../protocol/schema";
 import { describeFlows, FlowDef, loadFlows, saveFlow } from "./library";
 import { NEED_INPUT, runFlowSandbox, safeJson } from "./sandbox";
+import { FlowScheduler } from "./scheduler";
 
 /**
  * Host akce <flow>: model pošle malý JavaScript, ten běží v sandboxu (v produkci v dětském procesu)
@@ -19,6 +20,8 @@ export interface FlowRunnerOptions {
   workerPath?: string;
   /** nejvýš kolik volání nástrojů smí jedno flow udělat */
   maxSteps?: number;
+  /** nejvýš kolik volání nástrojů z jednoho flow běží současně (Promise.all); výchozí 8 */
+  maxParallel?: number;
   /** nejvýš kolik znaků má výsledek flow v promptu */
   maxOutputChars?: number;
   workspaceRoot?: string;
@@ -89,17 +92,24 @@ export class FlowRunner {
     const onAbort = () => abort.abort();
     signal?.addEventListener("abort", onAbort, { once: true });
 
+    // volání puštěná souběžně (Promise.all) běží paralelně, konfliktní (stejný soubor, zápis × příkaz) se seřadí
+    const scheduler = new FlowScheduler(this.opts.maxParallel ?? 8);
     const callTool = async (name: string, args: unknown[]): Promise<unknown> => {
       if (abort.signal.aborted) throw new Error("flow aborted");
       if (++steps > maxSteps) {
         abort.abort();
         throw new Error(`step budget exceeded (${maxSteps} tool calls); split the work or narrow the globs`);
       }
-      const t0 = Date.now();
-      const r = await this.tool(name, args, { dryRun, planned, changed, signal: abort.signal });
-      const ms = Date.now() - t0;
-      trace.push({ n: steps, text: `${r.trace}${ms > 1500 ? ` (${(ms / 1000).toFixed(1)}s)` : ""}` });
-      return r.value;
+      // číslo kroku podle pořadí, v jakém kód volání zavolal (ne podle toho, co doběhne dřív)
+      const n = steps;
+      return scheduler.run(scheduler.claims(name, args), async () => {
+        if (abort.signal.aborted) throw new Error("flow aborted");
+        const t0 = Date.now();
+        const r = await this.tool(name, args, { dryRun, planned, changed, signal: abort.signal });
+        const ms = Date.now() - t0;
+        trace.push({ n, text: `${r.trace}${ms > 1500 ? ` (${(ms / 1000).toFixed(1)}s)` : ""}` });
+        return r.value;
+      });
     };
 
     let value: unknown;
@@ -113,6 +123,7 @@ export class FlowRunner {
     }
     const duration = ((Date.now() - started) / 1000).toFixed(1) + "s";
     const meta: Record<string, string | number> = { steps, duration };
+    if (scheduler.peak > 1) meta.parallel = scheduler.peak;
     if (used) meta.used = used.name;
     if (changed.size) meta.changed = [...changed].join(",");
     if (dryRun) meta.dryRun = "true";
@@ -126,6 +137,7 @@ export class FlowRunner {
 
     const parts: string[] = [];
     if (logs.length) parts.push("log:\n" + logs.map((l) => "  " + l).join("\n"));
+    trace.sort((a, b) => a.n - b.n);
     if (trace.length) parts.push("trace:\n" + trace.map((t) => `  ${t.n}. ${t.text}`).join("\n"));
     if (planned.length) parts.push("planned (dryRun, NOT executed):\n" + planned.map((p) => "  " + p).join("\n"));
     if (error) parts.push(`error: ${error}`);

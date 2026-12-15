@@ -31,7 +31,7 @@ Bodies of <write>, <edit>, <run>, <ask>, <status>, <done> are verbatim plain tex
 - <call tool="name" arg="…"/> or <call tool="name">{JSON arguments}</call>: call a tool listed under "Tools": arguments as attributes or a JSON body; returns its response
 - <change title risk? step?>body</change>: reviewer's note on the change made right before it (only when CHANGE NOTES are ON)
 - <suggest kind scope? title update? lang? file?>body</suggest>: propose a reusable improvement (skill, tool, script, rule, hook, allow, task…); user approves
-- <flow use? save? params? doc? scope? timeout? dryRun?>body</flow>: JavaScript run locally in ONE turn when the next step depends on data: await read/exists/ls/glob/grep/write/edit/move/remove/run/diagnostics/bundle, log(), params, return value (result = trace + log + return; return needInput(q,[opts]) asks the user); use="name" runs a saved flow with attributes as params, save="name" stores a successful body; same rules and approvals as actions
+- <flow use? save? params? doc? scope? timeout? dryRun?>body</flow>: JavaScript run locally in ONE turn when the next step depends on data: await read/exists/ls/glob/grep/write/edit/move/remove/run/diagnostics/bundle, log(), params, return value (result = trace + log + return; return needInput(q,[opts]) asks the user); start independent calls together with await Promise.all([...]) to run them in parallel (clashing ones are queued); use="name" runs a saved flow with attributes as params, save="name" stores a successful body; same rules and approvals as actions
 - <done reviewed?>body</done>: finish with a summary (last in the block)
 
 ## Rules

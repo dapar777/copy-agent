@@ -64,6 +64,14 @@ zápisů a kontrolou obsahu jako běžná akce. Rozpočet: počet volání (300)
 výsledku. Výsledek = stopa volání („1. grep … → 3 hits in 2 files“), řádky `log()` a návratová
 hodnota; `needInput` ukončí kolo jako `<ask>`; `dryRun` zápisy a příkazy jen vypíše.
 
+Souběh: volání puštěná najednou (`await Promise.all([...])`) běží paralelně, nejvýš 8 současně
+(`FlowScheduler`, `src/flow/scheduler.ts`). Paralelně může běžet cokoli, co si nepřekáží: čtení, grepy,
+úpravy různých souborů, příkazy. Konfliktní volání se seřadí v pořadí, v jakém je kód zavolal: zápisy
+téhož souboru za sebou, čtení souboru ne souběžně s jeho zápisem, zápisy a příkazy (`run`) se vzájemně
+vylučují (příkazy spolu běžet smí, zápisy různých souborů taky). Stopa je číslovaná podle pořadí volání
+v kódu, `meta.parallel` říká, kolik volání nejvýš běželo současně. Kód, který čeká volání jedno po
+druhém, běží beze změny.
+
 Uložená flow (`save`/`use`, `.copy-agent/flows/`, `~/.copy-agent/flows/`, vestavěná `flows/`) dělají
 z úspěšného postupu znovupoužitelný nástroj s parametry (`// @params symbol, glob?`), který model volá
 jednou řádkou a uživatel z panelu přes `/flow`. Seznam flow je v promptu vedle skillů.
@@ -113,7 +121,7 @@ src/
 ├── safety/                 Policy, Approvals, Checkpoint
 ├── index/                  WorkspaceIndex (tabulka souborů, otisky, symboly, mezipaměť), tokens, symbols, builtin (vestavěné nástroje), IndexService (VS Code)
 ├── skills/                 Skills (+ skripty), Hooks, GlobalConfig (~/.copy-agent)
-├── flow/                   sandbox (vm), worker (dětský proces), FlowRunner (nástroje, stopa, limity), library (uložená flow)
+├── flow/                   sandbox (vm), worker (dětský proces), FlowRunner (nástroje, stopa, limity), scheduler (souběh volání), library (uložená flow)
 ├── ui/                     SidebarView (webview)
 └── cli/                    harness (headless), gen-instructions (instrukce pro Copilot agenta)
 ```

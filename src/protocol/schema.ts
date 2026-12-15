@@ -281,11 +281,12 @@ export const TOOLS: ToolDef[] = [
       "write(path,text,{force}); edit(path,[{search,replace}] or SEARCH/REPLACE text); move(from,to); remove(path); run(cmd,{cwd,timeout}) → {exit,output}; " +
       "diagnostics(path?) → text; bundle(paths) → text; helpers unique, lines, head, tail, parseJSON, log(...); params.<name> for use=; " +
       "`return` a compact value (the result shows a trace of every call, your log lines and the return value); `return needInput(question, [options])` pauses the task with a question. " +
+      "Independent calls of any kind (reads, greps, edits of different files, commands) run in parallel when you start them together: `await Promise.all([...])`; calls that clash (the same file; a write while a command runs) are queued in the order you made them. " +
       "Writes, commands and paths obey the same rules and approvals as plain actions; budget 300 tool calls.",
     doc: "Run a small program locally instead of a chain of read → wait → decide → edit turns.",
     short:
-      "JavaScript run locally in ONE turn when the next step depends on data: await read/exists/ls/glob/grep/write/edit/move/remove/run/diagnostics/bundle, log(), params, return value (result = trace + log + return; return needInput(q,[opts]) asks the user); use=\"name\" runs a saved flow with attributes as params, save=\"name\" stores a successful body; same rules and approvals as actions",
-    example: '<flow timeout="300">\nconst hits = await grep("\\\\bisValidEmail\\\\b", { glob: "src/**/*.ts" });\nfor (const f of unique(hits.map(h => h.path))) {\n  await write(f, (await read(f)).replace(/\\bisValidEmail\\b/g, "validateEmail"));\n}\nconst t = await run("npm test", { timeout: 300 });\nreturn { files: unique(hits.map(h => h.path)), tests: t.exit === 0 ? "green" : tail(t.output, 40) };\n</flow>',
+      "JavaScript run locally in ONE turn when the next step depends on data: await read/exists/ls/glob/grep/write/edit/move/remove/run/diagnostics/bundle, log(), params, return value (result = trace + log + return; return needInput(q,[opts]) asks the user); start independent calls together with await Promise.all([...]) to run them in parallel (clashing ones are queued); use=\"name\" runs a saved flow with attributes as params, save=\"name\" stores a successful body; same rules and approvals as actions",
+    example: '<flow timeout="300">\nconst hits = await grep("\\\\bisValidEmail\\\\b", { glob: "src/**/*.ts" });\nconst files = unique(hits.map(h => h.path));\nawait Promise.all(files.map(async f => write(f, (await read(f)).replace(/\\bisValidEmail\\b/g, "validateEmail"))));\nconst t = await run("npm test", { timeout: 300 });\nreturn { files, tests: t.exit === 0 ? "green" : tail(t.output, 40) };\n</flow>',
   },
   {
     name: "done",

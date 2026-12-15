@@ -6,6 +6,7 @@ import { createSession } from "../src/engine/SessionData";
 import { TurnEngine } from "../src/engine/TurnEngine";
 import { loadFlows, parseFlowHeader, saveFlow } from "../src/flow/library";
 import { runFlowSandbox } from "../src/flow/sandbox";
+import { FlowScheduler } from "../src/flow/scheduler";
 import { NodeHost } from "../src/host/NodeHost";
 import { DEFAULT_OPTIONS } from "../src/protocol/prompt";
 
@@ -145,5 +146,80 @@ describe("<flow> action through the engine", () => {
     expect(direct.result.output ?? "").not.toMatch(/\nerror: /);
     expect(direct.result.status).toBe("ok");
     expect(direct.result.output).toContain("src/a.ts:1:");
+  });
+
+  it("runs Promise.all calls in parallel, edits every file and keeps the trace in call order", async () => {
+    const body = [
+      'const files = await glob("src/**/*.ts");',
+      'const texts = await Promise.all(files.map(f => read(f)));',
+      'await Promise.all(files.map((f, i) => write(f, texts[i].replace(/\\bisValidEmail\\b/g, "validateEmail"))));',
+      "return files.length;",
+    ].join("\n");
+    const step = await engine.execute(createSession("par"), engine.parse(`<copy turn="1">\n<flow>\n${body}\n</flow>\n</copy>`), 100);
+    expect(step.kind).toBe("next");
+    for (const f of ["a.ts", "b.ts"]) expect(fs.readFileSync(path.join(dir, "src", f), "utf8")).toContain("validateEmail");
+    if (step.kind === "next") {
+      expect(step.prompt).toContain("return: 2");
+      const nums = [...step.prompt.matchAll(/^ {2}(\d+)\. /gm)].map((m) => Number(m[1]));
+      expect(nums).toEqual([...nums].sort((a, b) => a - b));
+      expect(step.prompt).toMatch(/parallel="?[2-9]/);
+    }
+  });
+});
+
+describe("flow scheduler (parallel calls)", () => {
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  it("runs independent calls of any kind in parallel and joins the results", async () => {
+    const s = new FlowScheduler(8);
+    let running = 0;
+    let max = 0;
+    const op = (name: string, args: unknown[]) =>
+      s.run(s.claims(name, args), async () => {
+        max = Math.max(max, ++running);
+        await sleep(30);
+        running--;
+        return `${name}:${String(args[0])}`;
+      });
+    const out = await Promise.all([op("read", ["a.ts"]), op("grep", ["x"]), op("edit", ["b.ts"]), op("write", ["c.ts"]), op("read", ["d.ts"])]);
+    expect(out).toEqual(["read:a.ts", "grep:x", "edit:b.ts", "write:c.ts", "read:d.ts"]);
+    expect(max).toBe(5);
+    expect(s.peak).toBe(5);
+  });
+
+  it("queues clashing calls in call order: same file, writes vs commands", async () => {
+    const s = new FlowScheduler(8);
+    const log: string[] = [];
+    const op = (name: string, args: unknown[], ms = 20) =>
+      s.run(s.claims(name, args), async () => {
+        log.push(`start ${name} ${String(args[0])}`);
+        await sleep(ms);
+        log.push(`end ${name} ${String(args[0])}`);
+      });
+    await Promise.all([op("write", ["a.ts"]), op("edit", ["./A.ts"]), op("read", ["a.ts"])]);
+    expect(log).toEqual(["start write a.ts", "end write a.ts", "start edit ./A.ts", "end edit ./A.ts", "start read a.ts", "end read a.ts"]);
+
+    log.length = 0;
+    await Promise.all([op("run", ["npm test"]), op("run", ["npm run lint"]), op("write", ["b.ts"])]);
+    // příkazy spolu souběžně, zápis až po nich
+    expect(log.slice(0, 2).sort()).toEqual(["start run npm run lint", "start run npm test"]);
+    expect(log.indexOf("start write b.ts")).toBeGreaterThan(log.indexOf("end run npm test"));
+    expect(log.indexOf("start write b.ts")).toBeGreaterThan(log.indexOf("end run npm run lint"));
+  });
+
+  it("respects the parallel limit", async () => {
+    const s = new FlowScheduler(3);
+    let running = 0;
+    let max = 0;
+    await Promise.all(
+      Array.from({ length: 10 }, (_, i) =>
+        s.run(s.claims("read", [`f${i}.ts`]), async () => {
+          max = Math.max(max, ++running);
+          await sleep(10);
+          running--;
+        }),
+      ),
+    );
+    expect(max).toBe(3);
   });
 });
